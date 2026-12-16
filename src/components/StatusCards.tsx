@@ -1,10 +1,12 @@
 import {
   AlertTriangle,
   CheckCircle2,
+  Download,
   Droplets,
   HelpCircle,
   Layers,
   MapPin,
+  RefreshCw,
   ShieldAlert,
   Waves,
 } from "lucide-react";
@@ -18,6 +20,7 @@ import { formatRelativeTimeId } from "../utils/geo";
 
 interface StatusCardsProps {
   isLoadingData: boolean;
+  isForcingInaRisk: boolean;
   inaRisk: InaRiskResult | null;
   petaBencana: PetaBencanaResult | null;
   radiusKm: RadiusKm;
@@ -25,6 +28,8 @@ interface StatusCardsProps {
   selectedReportId: string | null;
   onSelectReport: (report: FloodReport) => void;
   onEnableMapLayer: () => void;
+  onForceConnectInaRisk: () => void;
+  onDownloadInaRiskJson: () => void;
   isDemoMode: boolean;
 }
 
@@ -72,6 +77,7 @@ function getRiskTheme(level: InaRiskResult["level"]) {
 
 export default function StatusCards({
   isLoadingData,
+  isForcingInaRisk,
   inaRisk,
   petaBencana,
   radiusKm,
@@ -79,6 +85,8 @@ export default function StatusCards({
   selectedReportId,
   onSelectReport,
   onEnableMapLayer,
+  onForceConnectInaRisk,
+  onDownloadInaRiskJson,
   isDemoMode,
 }: StatusCardsProps) {
   const riskTheme = getRiskTheme(inaRisk?.level ?? "unavailable");
@@ -132,14 +140,16 @@ export default function StatusCards({
             </p>
 
             {inaRisk?.unavailable ? (
-              <button
-                type="button"
-                onClick={onEnableMapLayer}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-700 hover:text-sky-800 underline underline-offset-2 cursor-pointer"
-              >
-                <Layers className="w-3.5 h-3.5" />
-                <span>Aktifkan Layer Overlay Visual inaRISK di Peta</span>
-              </button>
+              <div className="pt-1 space-y-2">
+                <button
+                  type="button"
+                  onClick={onEnableMapLayer}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-700 hover:text-sky-800 underline underline-offset-2 cursor-pointer"
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>Aktifkan Layer Overlay Visual inaRISK di Peta</span>
+                </button>
+              </div>
             ) : (
               <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-600 pt-1">
                 <span>Nilai Indeks Piksel:</span>
@@ -160,6 +170,38 @@ export default function StatusCards({
                 )}
               </div>
             )}
+
+            {/* Force Connect & Download inaRISK Controls */}
+            <div className="pt-2 border-t border-slate-200/70 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={onForceConnectInaRisk}
+                disabled={isForcingInaRisk}
+                className="h-8 px-3 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-60 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 text-sky-600 ${
+                    isForcingInaRisk ? "animate-spin" : ""
+                  }`}
+                />
+                <span>
+                  {isForcingInaRisk
+                    ? "Menghubungkan inaRISK..."
+                    : "Paksa Konek inaRISK"}
+                </span>
+              </button>
+
+              {inaRisk && !inaRisk.unavailable && (
+                <button
+                  type="button"
+                  onClick={onDownloadInaRiskJson}
+                  className="h-8 px-3 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5 text-slate-600" />
+                  <span>Unduh JSON</span>
+                </button>
+              )}
+            </div>
           </div>
         )}
       </div>

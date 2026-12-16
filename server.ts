@@ -91,10 +91,11 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: "64kb" }));
 
-  // Proxy inaRISK BNPB Identify API with fast fallback & 24-hour grid caching (~110m)
+  // Proxy inaRISK BNPB Identify API with fast fallback, force=1 race mode, and 24-hour grid caching (~110m)
   app.get("/api/inarisk", async (req, res) => {
     const lat = Number(req.query.lat);
     const lon = Number(req.query.lon);
+    const force = req.query.force === "1" || req.query.force === "true";
 
     if (!isValidCoordinate(lat, lon)) {
       res.status(400).json({ ok: false, error: "Koordinat tidak valid." });
@@ -103,15 +104,19 @@ async function startServer() {
 
     const cacheKey = `${lat.toFixed(3)},${lon.toFixed(3)}`;
     const now = Date.now();
-    const cached = inariskCache.get(cacheKey);
-    if (cached && cached.expiresAt > now) {
-      res.json({
-        ok: true,
-        value: cached.data.value,
-        serviceName: cached.data.serviceName,
-        cached: true,
-      });
-      return;
+    if (!force) {
+      const cached = inariskCache.get(cacheKey);
+      if (cached && cached.expiresAt > now) {
+        res.json({
+          ok: true,
+          value: cached.data.value,
+          serviceName: cached.data.serviceName,
+          cached: true,
+        });
+        return;
+      }
+    } else {
+      risikoLayerCooldownUntil = 0;
     }
 
     const geometry = JSON.stringify({
@@ -123,7 +128,7 @@ async function startServer() {
     const queryInaRiskService = async (
       serviceName: string,
       timeoutMs: number
-    ): Promise<{ ok: true; value: string | number | null } | { ok: false; reason: string }> => {
+    ): Promise<{ ok: true; value: string | number | null; serviceName: string } | { ok: false; reason: string }> => {
       const targetUrl = new URL(
         `https://gis.bnpb.go.id/server/rest/services/inarisk/${serviceName}/ImageServer/identify`
       );
@@ -151,7 +156,7 @@ async function startServer() {
         if (data.error) {
           return { ok: false, reason: "arcgis_error" };
         }
-        return { ok: true, value: data.value ?? null };
+        return { ok: true, value: data.value ?? null, serviceName };
       } catch (err) {
         const isTimeout =
           err instanceof Error &&
@@ -159,6 +164,41 @@ async function startServer() {
         return { ok: false, reason: isTimeout ? "timeout" : "network" };
       }
     };
+
+    if (force) {
+      try {
+        const winner = await Promise.any(
+          ["layer_risiko_banjir", "layer_bahaya_banjir", "INDEKS_BAHAYA_BANJIR"].map(
+            async (svc) => {
+              const r = await queryInaRiskService(svc, 8000);
+              if (!r.ok) throw new Error(r.reason);
+              return r;
+            }
+          )
+        );
+        inariskCache.set(cacheKey, {
+          data: { value: winner.value, serviceName: winner.serviceName },
+          expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+        });
+        res.json({
+          ok: true,
+          value: winner.value,
+          serviceName: winner.serviceName,
+          cached: false,
+          forced: true,
+        });
+        return;
+      } catch {
+        res.json({
+          ok: false,
+          unavailable: true,
+          reason: "timeout",
+          message:
+            "Paksa koneksi ke semua endpoint inaRISK BNPB gagal atau melebihi 8 detik. Coba koneksi langsung dari browser atau lihat Layer Overlay Visual pada peta.",
+        });
+        return;
+      }
+    }
 
     const servicesToTry: Array<{ name: string; timeoutMs: number }> =
       now < risikoLayerCooldownUntil
@@ -203,7 +243,7 @@ async function startServer() {
       reason: lastReason,
       message:
         lastReason === "timeout"
-          ? "Server inaRISK BNPB melebihi batas waktu tunggu. Gunakan Layer Overlay Visual inaRISK pada peta atau Cek Berita AI."
+          ? "Server inaRISK BNPB melebihi batas waktu tunggu. Gunakan tombol Paksa Konek inaRISK, Layer Overlay Visual di peta, atau Cek Berita AI."
           : "Gagal terhubung ke server inaRISK BNPB (pembatasan akses/jaringan).",
     });
   });
@@ -392,6 +432,141 @@ Berikan ringkasan dalam Bahasa Indonesia yang faktual, ringkas, dan tepat dalam 
         error: isKeyError
           ? "Kunci API Gemini tidak valid atau tidak memiliki izin. Periksa Settings > Secrets."
           : "Gagal mengambil ringkasan berita banjir terbaru dari AI. Silakan coba beberapa saat lagi.",
+      });
+    }
+  });
+
+  // Chatbot Bantuan & Informasi Umum menggunakan Gemini Flash Lite (gemini-3.5-flash-lite)
+  app.post("/api/chat-help", async (req, res) => {
+    const rawMessage =
+      typeof req.body?.message === "string" ? req.body.message.trim().slice(0, 1500) : "";
+
+    if (!rawMessage) {
+      res.status(400).json({
+        ok: false,
+        error: "Pertanyaan tidak boleh kosong.",
+      });
+      return;
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        ok: false,
+        error:
+          "Kunci API Gemini belum dikonfigurasi di server. Silakan periksa panel Settings > Secrets.",
+      });
+      return;
+    }
+
+    const rawHistory = Array.isArray(req.body?.history) ? req.body.history.slice(-8) : [];
+    const context = req.body?.context as
+      | {
+          locationName?: string;
+          inaRiskLabel?: string;
+          reportCount?: number;
+          radiusKm?: number;
+          isDemoMode?: boolean;
+        }
+      | undefined;
+
+    const contextLines: string[] = [];
+    if (context?.locationName && typeof context.locationName === "string") {
+      contextLines.push(`Lokasi aktif di peta: ${context.locationName.slice(0, 150)}`);
+    }
+    if (context?.inaRiskLabel && typeof context.inaRiskLabel === "string") {
+      contextLines.push(`Status inaRISK lokasi aktif: ${context.inaRiskLabel.slice(0, 80)}`);
+    }
+    if (typeof context?.reportCount === "number" && typeof context?.radiusKm === "number") {
+      contextLines.push(
+        `Laporan aktif PetaBencana terdekat: ${context.reportCount} laporan dalam radius ${context.radiusKm} km`
+      );
+    }
+    if (typeof context?.isDemoMode === "boolean") {
+      contextLines.push(`Mode Demo saat ini: ${context.isDemoMode ? "Aktif (Simulasi)" : "Nonaktif (Data Live)"}`);
+    }
+
+    const systemInstruction = `Anda adalah Asisten Bantuan resmi untuk aplikasi web "CekBanjir ID" (dikembangkan untuk pemantauan kerawanan & genangan banjir di Indonesia).
+
+Informasi Pembuat / PIC (Person in Charge) Web ini:
+- Pembuat & PIC resmi aplikasi CekBanjir ID adalah **Fitra Hidiyanto**, pegawai **Pusat Riset Teknologi Transportasi — BRIN (Badan Riset dan Inovasi Nasional)**.
+- Jika pengguna bertanya siapa pembuat, developer, pengembang, penanggung jawab, atau PIC web ini, sebutkan dengan jelas: **Fitra Hidiyanto (Pegawai Pusat Riset Teknologi Transportasi, BRIN)**.
+
+Pengetahuan lengkap tentang web CekBanjir ID:
+1. Pencarian Lokasi: Menggunakan Nominatim OpenStreetMap (khusus Indonesia), tombol "Gunakan Lokasi Saya" (GPS), 4 contoh cepat (Jl. Dayeuhkolot Bandung, Baleendah Kab. Bandung, Kemang Jakarta Selatan, Bekasi Utara), dan 5 riwayat pencarian terakhir di localStorage.
+2. Sumber Data Banjir:
+   - inaRISK BNPB: Kajian risiko/bahaya banjir historis jangka panjang (Aman/NoData, Rendah 0.01-0.33, Sedang 0.34-0.66, Tinggi >0.66). Tersedia tombol "Paksa Konek inaRISK" untuk memaksa koneksi ulang ke semua endpoint BNPB sekaligus (melewati cache) serta fallback langsung dari browser, dan tombol "Unduh JSON" untuk mengunduh data titik tersebut.
+   - PetaBencana.id: Laporan genangan aktif real-time 72 jam terakhir dari warga/instansi, disaring dengan rumus jarak Haversine dalam radius 2 km, 5 km, atau 10 km.
+   - Cek Berita Banjir Hari Ini (AI): Ringkasan berita harian terkini menggunakan pencarian web terverifikasi.
+3. Peta Interaktif (Leaflet.js): Mendukung overlay peta risiko inaRISK BNPB dengan slider transparansi 0-100%, tombol muat ulang layer, pengalih basemap (Peta Jalan OSM vs Citra Satelit Esri), penanda laporan aktif, serta panel kiri yang bisa di-minimize/dimunculkan untuk tampilan peta layar penuh.
+4. Informasi Darurat & Keselamatan: Kontak darurat BNPB (117), BASARNAS (115), Layanan Darurat (112), PLN (123), Ambulans (119), Polri (110), panduan sebelum/saat/sesudah banjir, serta keselamatan berkendara/transportasi saat genangan.
+5. Mode Demo: Simulasi data realistis untuk uji coba UI atau presentasi tanpa bergantung pada kondisi jaringan lapangan.
+
+Konteks sesi pengguna saat ini:
+${contextLines.length > 0 ? contextLines.join("\n") : "Belum ada konteks tambahan."}
+
+Aturan menjawab:
+- Jawab dalam Bahasa Indonesia yang ramah, jelas, akurat, dan ringkas.
+- Anda juga boleh menjawab pertanyaan umum di luar aplikasi (seperti keselamatan transportasi saat banjir, drainase, cuaca, atau topik pengetahuan umum lainnya) secara informatif.
+- Jangan mengarang angka atau status banjir lapangan yang tidak ada di konteks.`;
+
+    const turnSteps: Array<
+      | { type: "user_input"; content: Array<{ type: "text"; text: string }> }
+      | { type: "model_output"; content: Array<{ type: "text"; text: string }> }
+    > = [];
+
+    for (const item of rawHistory) {
+      if (
+        item &&
+        typeof item.text === "string" &&
+        item.text.trim() &&
+        (item.role === "user" || item.role === "assistant")
+      ) {
+        turnSteps.push({
+          type: item.role === "user" ? "user_input" : "model_output",
+          content: [{ type: "text", text: item.text.trim().slice(0, 1500) }],
+        });
+      }
+    }
+
+    turnSteps.push({
+      type: "user_input",
+      content: [{ type: "text", text: rawMessage }],
+    });
+
+    try {
+      const interaction = await ai.interactions.create({
+        model: "gemini-3.5-flash-lite",
+        input: turnSteps,
+        system_instruction: systemInstruction,
+        store: false,
+      });
+
+      const reply = interaction.output_text?.trim();
+      if (!reply) {
+        res.status(500).json({
+          ok: false,
+          error: "Asisten tidak mengembalikan jawaban. Silakan coba ulangi pertanyaan.",
+        });
+        return;
+      }
+
+      res.json({ ok: true, reply });
+    } catch (err) {
+      console.error("Gemini chat-help error:", err);
+      const message =
+        err instanceof Error ? err.message : "Terjadi kesalahan pada layanan AI.";
+      const isKeyError =
+        message.includes("API_KEY_INVALID") ||
+        message.includes("PERMISSION_DENIED") ||
+        message.includes("403") ||
+        message.includes("400");
+
+      res.status(isKeyError ? 403 : 500).json({
+        ok: false,
+        error: isKeyError
+          ? "Kunci API Gemini tidak valid atau tidak memiliki izin. Periksa Settings > Secrets."
+          : "Gagal memproses pertanyaan di asisten AI. Silakan coba beberapa saat lagi.",
       });
     }
   });

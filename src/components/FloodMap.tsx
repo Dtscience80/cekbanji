@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
-import { Layers, Map as MapIcon, Satellite, AlertCircle } from "lucide-react";
+import {
+  AlertCircle,
+  Layers,
+  Map as MapIcon,
+  RefreshCw,
+  Satellite,
+} from "lucide-react";
 import type {
   BasemapType,
   FloodReport,
@@ -184,7 +190,7 @@ export default function FloodMap({
       zoomControl: true,
     });
 
-    map.zoomControl.setPosition("bottomright");
+    map.zoomControl.setPosition("topright");
 
     const osmLayer = L.tileLayer(
       "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
@@ -445,6 +451,19 @@ export default function FloodMap({
                   <span>Layer citra inaRISK sedang lambat merespons.</span>
                 </p>
               )}
+              <button
+                type="button"
+                onClick={() => {
+                  if (mapRef.current) {
+                    activeOverlayServiceRef.current = "layer_bahaya_banjir";
+                    renderInaRiskOverlay(mapRef.current);
+                  }
+                }}
+                className="mt-2 inline-flex items-center gap-1.5 text-[11px] font-semibold text-sky-700 hover:text-sky-800 cursor-pointer"
+              >
+                <RefreshCw className="w-3 h-3" />
+                <span>Muat Ulang Layer inaRISK</span>
+              </button>
             </div>
           )}
 
