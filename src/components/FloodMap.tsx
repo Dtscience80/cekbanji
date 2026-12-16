@@ -324,12 +324,18 @@ export default function FloodMap({
     }
   }, [showInaRiskLayer, inaRiskOpacity]);
 
+  const lastFocusedKeyRef = useRef<string>("");
+
   // Update main location marker, radius circle, and map view
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
 
-    focusLocationUpper(map, location.lat, location.lon, radiusKm);
+    const focusKey = `${location.lat.toFixed(6)},${location.lon.toFixed(6)},${radiusKm}`;
+    if (lastFocusedKeyRef.current !== focusKey) {
+      lastFocusedKeyRef.current = focusKey;
+      focusLocationUpper(map, location.lat, location.lon, radiusKm);
+    }
 
     if (mainMarkerRef.current) {
       map.removeLayer(mainMarkerRef.current);
@@ -370,22 +376,44 @@ export default function FloodMap({
         <div style="font-weight:700;color:#0F172A;margin-bottom:4px;">${escapeHtml(
           location.shortName
         )}</div>
-        <div style="font-size:12px;color:#475569;margin-bottom:6px;">
+        <div style="font-size:12px;color:#475569;margin-bottom:4px;">
           Status inaRISK: <strong style="color:#0F172A;">${escapeHtml(riskText)}</strong>
         </div>
         <div style="font-size:11px;color:#64748B;font-family:monospace;">
           ${location.lat.toFixed(5)}, ${location.lon.toFixed(5)} · Radius ${radiusKm} km
         </div>
+        <div style="font-size:10.5px;color:#0284C7;margin-top:4px;">
+          Geser pin ini untuk cek lokasi lain
+        </div>
       </div>
     `;
 
-    mainMarkerRef.current = L.marker([location.lat, location.lon], {
+    const marker = L.marker([location.lat, location.lon], {
       icon: createMainLocationIcon(pinColor),
+      draggable: true,
+      autoPan: true,
+      title: "Geser pin untuk memindahkan titik lokasi",
       zIndexOffset: 500,
     })
       .addTo(map)
-      .bindPopup(popupHtml, { autoPan: false })
-      .openPopup();
+      .bindPopup(popupHtml, { autoPan: false });
+
+    marker.on("dragstart", () => {
+      marker.closePopup();
+    });
+
+    marker.on("drag", () => {
+      const pos = marker.getLatLng();
+      radiusCircleRef.current?.setLatLng(pos);
+    });
+
+    marker.on("dragend", () => {
+      const pos = marker.getLatLng();
+      onPickMapPointRef.current(pos.lat, pos.lng);
+    });
+
+    marker.openPopup();
+    mainMarkerRef.current = marker;
   }, [location, radiusKm, inaRisk]);
 
   // Update PetaBencana report markers

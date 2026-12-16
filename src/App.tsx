@@ -83,6 +83,7 @@ export default function App() {
   const mapSectionRef = useRef<HTMLDivElement | null>(null);
   const activeFetchIdRef = useRef(0);
   const activeAiFetchIdRef = useRef(0);
+  const activePickIdRef = useRef(0);
 
   const saveToHistory = useCallback((loc: SearchLocation) => {
     setHistory((prev) => {
@@ -450,11 +451,13 @@ export default function App() {
 
   const handlePickMapPoint = useCallback(
     async (lat: number, lon: number) => {
+      const pickId = ++activePickIdRef.current;
+      setIsLoadingData(true);
       let label = `Titik Peta (${lat.toFixed(4)}, ${lon.toFixed(4)})`;
       try {
         const revRes = await fetch(
           `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}`,
-          { signal: AbortSignal.timeout(5000) }
+          { signal: AbortSignal.timeout(2800) }
         );
         if (revRes.ok) {
           const revData = (await revRes.json()) as { display_name?: string };
@@ -465,6 +468,8 @@ export default function App() {
       } catch {
         // Gunakan label koordinat jika reverse geocoding tidak merespons
       }
+
+      if (pickId !== activePickIdRef.current) return;
 
       handleSelectLocation({
         name: label,
