@@ -1,0 +1,359 @@
+import type {
+  AiNewsResult,
+  FloodReport,
+  InaRiskResult,
+  QuickChipPreset,
+} from "../types/flood";
+import { haversineKm } from "../utils/geo";
+
+export const QUICK_CHIPS: QuickChipPreset[] = [
+  {
+    label: "Jl. Dayeuhkolot, Bandung",
+    query: "Jl. Dayeuhkolot, Bandung",
+    lat: -6.9889,
+    lon: 107.6247,
+  },
+  {
+    label: "Baleendah, Kab. Bandung",
+    query: "Baleendah, Kab. Bandung",
+    lat: -7.0022,
+    lon: 107.6295,
+  },
+  {
+    label: "Kemang, Jakarta Selatan",
+    query: "Kemang, Jakarta Selatan",
+    lat: -6.2607,
+    lon: 106.8147,
+  },
+  {
+    label: "Bekasi Utara",
+    query: "Bekasi Utara",
+    lat: -6.2088,
+    lon: 107.0117,
+  },
+];
+
+export const DEFAULT_LOCATION = {
+  name: "Jl. Dayeuhkolot, Kec. Dayeuhkolot, Kab. Bandung, Jawa Barat",
+  shortName: "Jl. Dayeuhkolot, Bandung",
+  lat: -6.9889,
+  lon: 107.6247,
+};
+
+interface DemoScenario {
+  inaRisk: InaRiskResult;
+  reports: Omit<FloodReport, "distanceKm">[];
+  aiSummary: AiNewsResult["summary"];
+}
+
+function hoursAgoIso(hours: number): string {
+  return new Date(Date.now() - hours * 3600 * 1000).toISOString();
+}
+
+const DEMO_SCENARIOS: Array<{
+  keyword: string;
+  centerLat: number;
+  centerLon: number;
+  scenario: DemoScenario;
+}> = [
+  {
+    keyword: "dayeuhkolot",
+    centerLat: -6.9889,
+    centerLon: 107.6247,
+    scenario: {
+      inaRisk: {
+        level: "high",
+        label: "Risiko Tinggi",
+        description:
+          "Kawasan cekungan Sungai Citarum — Jl. Raya Dayeuhkolot memiliki riwayat kerawanan banjir tinggi pada peta inaRISK BNPB.",
+        rawValue: "0.89",
+      },
+      reports: [
+        {
+          id: "demo-dk-1",
+          lat: -6.9872,
+          lon: 107.6258,
+          createdAt: hoursAgoIso(1.5),
+          title: "Genangan di Simpang Pasar Dayeuhkolot",
+          text: "Air meluap dari saluran drainase dan menggenangi ruas jalan utama setinggi lutut orang dewasa. Kendaraan roda dua disarankan memutar.",
+          waterDepthCm: 55,
+          source: "Laporan Warga (Simulasi)",
+          severity: "medium",
+        },
+        {
+          id: "demo-dk-2",
+          lat: -6.9935,
+          lon: 107.6212,
+          createdAt: hoursAgoIso(3),
+          title: "Luapan Anak Sungai Citarum Citeureup",
+          text: "Ketinggian air di permukiman bantaran sungai meningkat setelah hujan intensitas tinggi sejak sore.",
+          waterDepthCm: 85,
+          source: "BPBD Kab. Bandung (Simulasi)",
+          severity: "high",
+        },
+        {
+          id: "demo-dk-3",
+          lat: -6.9791,
+          lon: 107.6309,
+          createdAt: hoursAgoIso(5),
+          title: "Genangan Jalan Mohammad Toha KM 7",
+          text: "Arus lalu lintas melambat akibat genangan air setinggi 25 cm di jalur lambat arah Bandung.",
+          waterDepthCm: 25,
+          source: "Relawan Kebencanaan (Simulasi)",
+          severity: "low",
+        },
+      ],
+      aiSummary: {
+        statusTerkini:
+          "Terpantau genangan air di beberapa titik cekungan Dayeuhkolot dan Citeureup dengan ketinggian 25–85 cm akibat curah hujan lebat di hulu Sungai Citarum.",
+        sumberWaktu:
+          "Simulasi Ringkasan BPBD Kab. Bandung & Laporan Warga (diperbarui hari ini, pukul 18.30 WIB).",
+        saranMitigasi:
+          "Hindari Jl. Raya Dayeuhkolot dekat jembatan Citarum untuk sementara; gunakan jalur alternatif via Bojongsoang – Buah Batu dan amankan dokumen penting di lantai atas.",
+        rawText: "",
+      },
+    },
+  },
+  {
+    keyword: "baleendah",
+    centerLat: -7.0022,
+    centerLon: 107.6295,
+    scenario: {
+      inaRisk: {
+        level: "high",
+        label: "Risiko Tinggi",
+        description:
+          "Baleendah (Andir & Cieunteung) termasuk zona bahaya banjir tinggi berdasarkan kajian historis inaRISK BNPB.",
+        rawValue: "0.92",
+      },
+      reports: [
+        {
+          id: "demo-be-1",
+          lat: -7.0005,
+          lon: 107.6261,
+          createdAt: hoursAgoIso(2),
+          title: "Banjir Kampung Cieunteung",
+          text: "Genangan merendam jalan lingkungan di sekitar kolam retensi Cieunteung dengan tinggi muka air sekitar 75 cm.",
+          waterDepthCm: 75,
+          source: "BPBD Kab. Bandung (Simulasi)",
+          severity: "high",
+        },
+        {
+          id: "demo-be-2",
+          lat: -7.0081,
+          lon: 107.6194,
+          createdAt: hoursAgoIso(4),
+          title: "Genangan Jl. Raya Andir - Katapang",
+          text: "Sebagian badan jalan tergenang air 35 cm, arus lalu lintas tersendat di kedua arah.",
+          waterDepthCm: 35,
+          source: "Laporan Warga (Simulasi)",
+          severity: "medium",
+        },
+      ],
+      aiSummary: {
+        statusTerkini:
+          "Wilayah Cieunteung dan Andir, Baleendah mengalami genangan lokal setinggi 35–75 cm menyusul kenaikan debit Sungai Citarum.",
+        sumberWaktu:
+          "Simulasi Pantauan BPBD Kab. Bandung & Posko Banjir Baleendah (hari ini).",
+        saranMitigasi:
+          "Gunakan rute alternatif melalui Jl. Siliwangi – Banjaran atau Jl. Terusan Buah Batu; pantau status pompa kolam retensi Cieunteung.",
+        rawText: "",
+      },
+    },
+  },
+  {
+    keyword: "kemang",
+    centerLat: -6.2607,
+    centerLon: 106.8147,
+    scenario: {
+      inaRisk: {
+        level: "medium",
+        label: "Risiko Sedang",
+        description:
+          "Koridor Kemang Raya dan bantaran Kali Krukut memiliki tingkat kerawanan sedang terhadap genangan akibat curah hujan ekstrem.",
+        rawValue: "0.58",
+      },
+      reports: [
+        {
+          id: "demo-km-1",
+          lat: -6.2634,
+          lon: 106.8152,
+          createdAt: hoursAgoIso(1),
+          title: "Genangan Depan Jl. Kemang Raya Selatan",
+          text: "Genangan setinggi 40 cm di titik cekungan dekat Kali Krukut. Petugas PPSU dan SDA sedang mengoperasikan pompa mobile.",
+          waterDepthCm: 40,
+          source: "PetaBencana Jakarta (Simulasi)",
+          severity: "medium",
+        },
+        {
+          id: "demo-km-2",
+          lat: -6.2562,
+          lon: 106.8118,
+          createdAt: hoursAgoIso(3.5),
+          title: "Luapan Saluran Jl. Kemang Timur",
+          text: "Air sempat menggenangi lajur kiri setinggi 20 cm dan mulai berangsur surut.",
+          waterDepthCm: 20,
+          source: "Laporan Warga (Simulasi)",
+          severity: "low",
+        },
+      ],
+      aiSummary: {
+        statusTerkini:
+          "Terjadi genangan 20–40 cm di beberapa titik rendah Jl. Kemang Raya dan Kemang Timur dekat aliran Kali Krukut.",
+        sumberWaktu:
+          "Simulasi Info BPBD DKI Jakarta & Dinas SDA (diperbarui 1 jam terakhir).",
+        saranMitigasi:
+          "Pengendara dari arah Antasari menuju Kemang disarankan melewati Jl. Pangeran Antasari layang atau Jl. Ampera Raya.",
+        rawText: "",
+      },
+    },
+  },
+  {
+    keyword: "bekasi",
+    centerLat: -6.2088,
+    centerLon: 107.0117,
+    scenario: {
+      inaRisk: {
+        level: "medium",
+        label: "Risiko Sedang",
+        description:
+          "Kecamatan Bekasi Utara berada pada zona kerawanan banjir kategori sedang dengan potensi genangan drainase saat hujan deras.",
+        rawValue: "0.52",
+      },
+      reports: [
+        {
+          id: "demo-bk-1",
+          lat: -6.2121,
+          lon: 107.0079,
+          createdAt: hoursAgoIso(2.5),
+          title: "Genangan Perumahan Harapan Jaya",
+          text: "Genangan air setinggi 30 cm di jalan utama perumahan akibat tingginya intensitas hujan lokal.",
+          waterDepthCm: 30,
+          source: "Laporan Warga (Simulasi)",
+          severity: "medium",
+        },
+      ],
+      aiSummary: {
+        statusTerkini:
+          "Terdapat genangan ringan hingga sedang (sekitar 30 cm) di beberapa ruas permukiman Bekasi Utara, sementara jalan arteri utama masih dapat dilalui.",
+        sumberWaktu:
+          "Simulasi BPBD Kota Bekasi & Komunitas Warga (hari ini).",
+        saranMitigasi:
+          "Pastikan kendaraan tidak diparkir di area cekungan rendah dan pantau ketinggian pintu air Kali Bekasi.",
+        rawText: "",
+      },
+    },
+  },
+];
+
+export function getDemoDataForLocation(
+  locationName: string,
+  lat: number,
+  lon: number
+): {
+  inaRisk: InaRiskResult;
+  reports: FloodReport[];
+  totalIndonesiaReports: number;
+  aiResult: AiNewsResult;
+} {
+  const lower = locationName.toLowerCase();
+  const matched =
+    DEMO_SCENARIOS.find((s) => lower.includes(s.keyword)) ??
+    DEMO_SCENARIOS.find((s) => haversineKm(lat, lon, s.centerLat, s.centerLon) < 12);
+
+  if (matched) {
+    const reportsWithDist: FloodReport[] = matched.scenario.reports
+      .map((r) => ({
+        ...r,
+        distanceKm: haversineKm(lat, lon, r.lat, r.lon),
+      }))
+      .sort((a, b) => a.distanceKm - b.distanceKm);
+
+    return {
+      inaRisk: matched.scenario.inaRisk,
+      reports: reportsWithDist,
+      totalIndonesiaReports: 42,
+      aiResult: {
+        location: locationName,
+        checkedAt: new Date().toISOString(),
+        summary: matched.scenario.aiSummary,
+        sources: [
+          {
+            url: "https://inarisk.bnpb.go.id/",
+            title: "Portal inaRISK BNPB — Kajian Risiko Bencana",
+          },
+          {
+            url: "https://petabencana.id/",
+            title: "PetaBencana.id — Pemantauan Banjir Real-Time",
+          },
+        ],
+        isDemo: true,
+      },
+    };
+  }
+
+  // Fallback simulasi dinamis untuk titik koordinat lain di Indonesia
+  const rawSyntheticReports: FloodReport[] = [
+    {
+      id: "demo-custom-1",
+      lat: lat + 0.0085,
+      lon: lon + 0.0062,
+      distanceKm: haversineKm(lat, lon, lat + 0.0085, lon + 0.0062),
+      createdAt: hoursAgoIso(2),
+      title: "Genangan Drainase Lokal (Simulasi)",
+      text: "Simulasi laporan genangan air setinggi 25 cm pada titik cekungan terdekat di sekitar lokasi pencarian.",
+      waterDepthCm: 25,
+      source: "Simulasi PetaBencana.id",
+      severity: "low",
+    },
+    {
+      id: "demo-custom-2",
+      lat: lat - 0.014,
+      lon: lon + 0.011,
+      distanceKm: haversineKm(lat, lon, lat - 0.014, lon + 0.011),
+      createdAt: hoursAgoIso(4.5),
+      title: "Waspada Luapan Saluran (Simulasi)",
+      text: "Simulasi laporan kenaikan debit air saluran penghubung sekitar 45 cm setelah hujan intensitas sedang.",
+      waterDepthCm: 45,
+      source: "Simulasi Relawan Lokal",
+      severity: "medium",
+    },
+  ];
+  const syntheticReports = [...rawSyntheticReports].sort(
+    (a, b) => a.distanceKm - b.distanceKm
+  );
+
+  return {
+    inaRisk: {
+      level: "low",
+      label: "Risiko Rendah",
+      description:
+        "Simulasi Mode Demo: Wilayah ini dimodelkan memiliki kerawanan banjir kategori rendah.",
+      rawValue: "0.28",
+    },
+    reports: syntheticReports,
+    totalIndonesiaReports: 42,
+    aiResult: {
+      location: locationName,
+      checkedAt: new Date().toISOString(),
+      summary: {
+        statusTerkini: `Mode Demo aktif untuk wilayah ${locationName}. Terpantau genangan ringan simulasi sekitar 25–45 cm pada titik cekungan di radius pemantauan.`,
+        sumberWaktu: "Simulasi Data CekBanjir ID (diperbarui hari ini).",
+        saranMitigasi:
+          "Matikan Mode Demo di kanan atas untuk mengecek data langsung dari server inaRISK BNPB, PetaBencana.id, dan Google Search AI.",
+        rawText: "",
+      },
+      sources: [
+        {
+          url: "https://www.bmkg.go.id/",
+          title: "BMKG — Prakiraan Cuaca & Peringatan Dini",
+        },
+        {
+          url: "https://petabencana.id/",
+          title: "PetaBencana.id — Peta Laporan Warga",
+        },
+      ],
+      isDemo: true,
+    },
+  };
+}

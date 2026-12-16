@@ -1,0 +1,6 @@
+{
+  "name": "CekBanjir ID",
+  "description": "Cek tingkat kerawanan banjir historis (inaRISK BNPB), laporan genangan real-time (PetaBencana.id), dan berita banjir terkini berbasis AI di Indonesia.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

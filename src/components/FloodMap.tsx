@@ -1,0 +1,495 @@
+import { useEffect, useRef, useState } from "react";
+import L from "leaflet";
+import { Layers, Map as MapIcon, Satellite, AlertCircle } from "lucide-react";
+import type {
+  BasemapType,
+  FloodReport,
+  InaRiskResult,
+  RadiusKm,
+  SearchLocation,
+} from "../types/flood";
+import { formatRelativeTimeId } from "../utils/geo";
+
+interface FloodMapProps {
+  location: SearchLocation;
+  radiusKm: RadiusKm;
+  inaRisk: InaRiskResult | null;
+  reports: FloodReport[];
+  selectedReportId: string | null;
+  onSelectReport: (id: string) => void;
+  showInaRiskLayer: boolean;
+  onToggleInaRiskLayer: (next: boolean) => void;
+  inaRiskOpacity: number;
+  onChangeInaRiskOpacity: (opacity: number) => void;
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function createMainLocationIcon(color: string): L.DivIcon {
+  return L.divIcon({
+    className: "custom-div-icon",
+    iconSize: [34, 42],
+    iconAnchor: [17, 40],
+    popupAnchor: [0, -36],
+    html: `
+      <svg width="34" height="42" viewBox="0 0 34 42" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <path d="M17 1C8.71573 1 2 7.71573 2 16C2 26.5 17 40 17 40C17 40 32 26.5 32 16C32 7.71573 25.2843 1 17 1Z" fill="${color}" stroke="#FFFFFF" stroke-width="2.5"/>
+        <circle cx="17" cy="16" r="5.5" fill="#FFFFFF"/>
+      </svg>
+    `,
+  });
+}
+
+function createReportIcon(severity: FloodReport["severity"], isSelected: boolean): L.DivIcon {
+  const fill =
+    severity === "high" ? "#DC2626" : severity === "medium" ? "#EA580C" : "#0284C7";
+  const ring = isSelected ? "#0F172A" : "#FFFFFF";
+  const size = isSelected ? 28 : 22;
+
+  return L.divIcon({
+    className: "custom-div-icon",
+    iconSize: [size, size],
+    iconAnchor: [size / 2, size / 2],
+    popupAnchor: [0, -(size / 2 + 4)],
+    html: `
+      <div style="width:${size}px;height:${size}px;border-radius:9999px;background:${fill};border:2.5px solid ${ring};box-shadow:0 2px 8px rgba(15,23,42,0.28);display:flex;align-items:center;justify-content:center;">
+        <div style="width:6px;height:6px;border-radius:9999px;background:#FFFFFF;"></div>
+      </div>
+    `,
+  });
+}
+
+export default function FloodMap({
+  location,
+  radiusKm,
+  inaRisk,
+  reports,
+  selectedReportId,
+  onSelectReport,
+  showInaRiskLayer,
+  onToggleInaRiskLayer,
+  inaRiskOpacity,
+  onChangeInaRiskOpacity,
+}: FloodMapProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<L.Map | null>(null);
+  const basemapLayerRef = useRef<L.TileLayer | null>(null);
+  const inaRiskOverlayRef = useRef<L.ImageOverlay | null>(null);
+  const mainMarkerRef = useRef<L.Marker | null>(null);
+  const radiusCircleRef = useRef<L.Circle | null>(null);
+  const reportMarkersRef = useRef<Map<string, L.Marker>>(new Map());
+
+  const [basemap, setBasemap] = useState<BasemapType>("osm");
+  const [overlayStatus, setOverlayStatus] = useState<"idle" | "loading" | "error">("idle");
+  const [legendExpanded, setLegendExpanded] = useState(true);
+
+  const showOverlayRef = useRef(showInaRiskLayer);
+  const opacityRef = useRef(inaRiskOpacity);
+  showOverlayRef.current = showInaRiskLayer;
+  opacityRef.current = inaRiskOpacity;
+
+  // Initialize Leaflet Map once
+  useEffect(() => {
+    if (!containerRef.current || mapRef.current) return;
+
+    const map = L.map(containerRef.current, {
+      center: [location.lat, location.lon],
+      zoom: 14,
+      zoomControl: true,
+    });
+
+    map.zoomControl.setPosition("bottomright");
+
+    const osmLayer = L.tileLayer(
+      "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+      {
+        maxZoom: 19,
+        attribution: "&copy; OpenStreetMap contributors",
+      }
+    ).addTo(map);
+
+    basemapLayerRef.current = osmLayer;
+    mapRef.current = map;
+
+    const updateInaRiskOverlay = () => {
+      if (!mapRef.current) return;
+
+      if (!showOverlayRef.current) {
+        if (inaRiskOverlayRef.current) {
+          mapRef.current.removeLayer(inaRiskOverlayRef.current);
+          inaRiskOverlayRef.current = null;
+        }
+        setOverlayStatus("idle");
+        return;
+      }
+
+      const bounds = mapRef.current.getBounds();
+      const size = mapRef.current.getSize();
+      if (size.x < 10 || size.y < 10) return;
+
+      const xmin = bounds.getWest().toFixed(6);
+      const ymin = bounds.getSouth().toFixed(6);
+      const xmax = bounds.getEast().toFixed(6);
+      const ymax = bounds.getNorth().toFixed(6);
+
+      const imageUrl = `https://gis.bnpb.go.id/server/rest/services/inarisk/layer_risiko_banjir/ImageServer/exportImage?bbox=${xmin},${ymin},${xmax},${ymax}&bboxSR=4326&imageSR=4326&size=${size.x},${size.y}&format=png32&transparent=true&f=image`;
+
+      setOverlayStatus("loading");
+
+      const nextOverlay = L.imageOverlay(imageUrl, bounds, {
+        opacity: opacityRef.current,
+        interactive: false,
+      });
+
+      nextOverlay.on("load", () => {
+        setOverlayStatus("idle");
+      });
+
+      nextOverlay.on("error", () => {
+        setOverlayStatus("error");
+      });
+
+      nextOverlay.addTo(mapRef.current);
+
+      if (inaRiskOverlayRef.current) {
+        mapRef.current.removeLayer(inaRiskOverlayRef.current);
+      }
+      inaRiskOverlayRef.current = nextOverlay;
+    };
+
+    map.on("moveend", updateInaRiskOverlay);
+
+    const resizeObserver = new ResizeObserver(() => {
+      map.invalidateSize();
+    });
+    resizeObserver.observe(containerRef.current);
+
+    return () => {
+      resizeObserver.disconnect();
+      map.off("moveend", updateInaRiskOverlay);
+      map.remove();
+      mapRef.current = null;
+      basemapLayerRef.current = null;
+      inaRiskOverlayRef.current = null;
+    };
+  }, []);
+
+  // Switch basemap
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (basemapLayerRef.current) {
+      map.removeLayer(basemapLayerRef.current);
+    }
+
+    const nextTileLayer =
+      basemap === "osm"
+        ? L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+            maxZoom: 19,
+            attribution: "&copy; OpenStreetMap contributors",
+          })
+        : L.tileLayer(
+            "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+            {
+              maxZoom: 19,
+              attribution: "Tiles &copy; Esri &mdash; Esri, Maxar, Earthstar Geographics",
+            }
+          );
+
+    nextTileLayer.addTo(map);
+    nextTileLayer.bringToBack();
+    basemapLayerRef.current = nextTileLayer;
+  }, [basemap]);
+
+  // Toggle or adjust inaRISK overlay
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (!showInaRiskLayer) {
+      if (inaRiskOverlayRef.current) {
+        map.removeLayer(inaRiskOverlayRef.current);
+        inaRiskOverlayRef.current = null;
+      }
+      setOverlayStatus("idle");
+      return;
+    }
+
+    if (inaRiskOverlayRef.current) {
+      inaRiskOverlayRef.current.setOpacity(inaRiskOpacity);
+    } else {
+      // Trigger overlay creation immediately
+      const bounds = map.getBounds();
+      const size = map.getSize();
+      if (size.x >= 10 && size.y >= 10) {
+        const xmin = bounds.getWest().toFixed(6);
+        const ymin = bounds.getSouth().toFixed(6);
+        const xmax = bounds.getEast().toFixed(6);
+        const ymax = bounds.getNorth().toFixed(6);
+        const imageUrl = `https://gis.bnpb.go.id/server/rest/services/inarisk/layer_risiko_banjir/ImageServer/exportImage?bbox=${xmin},${ymin},${xmax},${ymax}&bboxSR=4326&imageSR=4326&size=${size.x},${size.y}&format=png32&transparent=true&f=image`;
+
+        setOverlayStatus("loading");
+        const overlay = L.imageOverlay(imageUrl, bounds, {
+          opacity: inaRiskOpacity,
+          interactive: false,
+        });
+        overlay.on("load", () => setOverlayStatus("idle"));
+        overlay.on("error", () => setOverlayStatus("error"));
+        overlay.addTo(map);
+        inaRiskOverlayRef.current = overlay;
+      }
+    }
+  }, [showInaRiskLayer, inaRiskOpacity]);
+
+  // Update main location marker, radius circle, and map view
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    const targetZoom = radiusKm === 2 ? 15 : radiusKm === 5 ? 14 : 13;
+    map.setView([location.lat, location.lon], targetZoom, { animate: true });
+
+    if (mainMarkerRef.current) {
+      map.removeLayer(mainMarkerRef.current);
+    }
+    if (radiusCircleRef.current) {
+      map.removeLayer(radiusCircleRef.current);
+    }
+
+    const pinColor =
+      inaRisk?.level === "high"
+        ? "#DC2626"
+        : inaRisk?.level === "medium"
+        ? "#D97706"
+        : inaRisk?.level === "low" || inaRisk?.level === "safe"
+        ? "#16A34A"
+        : "#0284C7";
+
+    const circleColor =
+      inaRisk?.level === "high"
+        ? "#DC2626"
+        : inaRisk?.level === "medium"
+        ? "#D97706"
+        : "#0284C7";
+
+    radiusCircleRef.current = L.circle([location.lat, location.lon], {
+      radius: radiusKm * 1000,
+      color: circleColor,
+      weight: 1.5,
+      opacity: 0.7,
+      fillColor: circleColor,
+      fillOpacity: 0.08,
+      dashArray: "6 5",
+    }).addTo(map);
+
+    const riskText = inaRisk ? inaRisk.label : "Memuat data...";
+    const popupHtml = `
+      <div style="min-width:200px;max-width:260px;">
+        <div style="font-weight:700;color:#0F172A;margin-bottom:4px;">${escapeHtml(
+          location.shortName
+        )}</div>
+        <div style="font-size:12px;color:#475569;margin-bottom:6px;">
+          Status inaRISK: <strong style="color:#0F172A;">${escapeHtml(riskText)}</strong>
+        </div>
+        <div style="font-size:11px;color:#64748B;font-family:monospace;">
+          ${location.lat.toFixed(5)}, ${location.lon.toFixed(5)} · Radius ${radiusKm} km
+        </div>
+      </div>
+    `;
+
+    mainMarkerRef.current = L.marker([location.lat, location.lon], {
+      icon: createMainLocationIcon(pinColor),
+      zIndexOffset: 500,
+    })
+      .addTo(map)
+      .bindPopup(popupHtml)
+      .openPopup();
+  }, [location, radiusKm, inaRisk]);
+
+  // Update PetaBencana report markers
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    reportMarkersRef.current.forEach((marker) => {
+      map.removeLayer(marker);
+    });
+    reportMarkersRef.current.clear();
+
+    for (const report of reports) {
+      const isSelected = report.id === selectedReportId;
+      const depthLabel =
+        report.waterDepthCm !== undefined
+          ? `<div style="font-size:12px;font-weight:600;color:#B91C1C;margin-bottom:4px;">Estimasi Tinggi Air: ${report.waterDepthCm} cm</div>`
+          : "";
+
+      const popupHtml = `
+        <div style="min-width:210px;max-width:270px;">
+          <div style="font-weight:700;color:#0F172A;margin-bottom:4px;">${escapeHtml(
+            report.title
+          )}</div>
+          ${depthLabel}
+          <div style="font-size:12px;color:#334155;margin-bottom:6px;">${escapeHtml(
+            report.text
+          )}</div>
+          <div style="font-size:11px;color:#64748B;">
+            Jarak ${report.distanceKm.toFixed(2)} km · ${escapeHtml(
+        formatRelativeTimeId(report.createdAt)
+      )} · ${escapeHtml(report.source)}
+          </div>
+        </div>
+      `;
+
+      const marker = L.marker([report.lat, report.lon], {
+        icon: createReportIcon(report.severity, isSelected),
+        zIndexOffset: isSelected ? 600 : 300,
+      })
+        .addTo(map)
+        .bindPopup(popupHtml);
+
+      marker.on("click", () => {
+        onSelectReport(report.id);
+      });
+
+      reportMarkersRef.current.set(report.id, marker);
+
+      if (isSelected) {
+        marker.openPopup();
+        map.panTo([report.lat, report.lon], { animate: true });
+      }
+    }
+  }, [reports, selectedReportId, onSelectReport]);
+
+  return (
+    <div className="relative w-full h-full min-h-[440px] bg-slate-200 overflow-hidden">
+      <div ref={containerRef} className="w-full h-full" />
+
+      {/* Top-left floating control: inaRISK Layer Toggle + Opacity + Basemap Switcher */}
+      <div className="absolute top-3 left-3 right-3 sm:right-auto z-[400] flex flex-col gap-2 max-w-sm pointer-events-none">
+        <div className="bg-white/95 backdrop-blur-sm border border-slate-200 rounded-xl shadow-sm p-3 pointer-events-auto">
+          <div className="flex items-center justify-between gap-3">
+            <label className="flex items-center gap-2.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={showInaRiskLayer}
+                onChange={(e) => onToggleInaRiskLayer(e.target.checked)}
+                className="w-4 h-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+              />
+              <span className="text-xs sm:text-sm font-semibold text-slate-800 flex items-center gap-1.5 whitespace-nowrap">
+                <Layers className="w-4 h-4 text-sky-600 shrink-0" />
+                <span>Tampilkan Peta Risiko inaRISK BNPB</span>
+              </span>
+            </label>
+          </div>
+
+          {showInaRiskLayer && (
+            <div className="mt-2.5 pt-2.5 border-t border-slate-100">
+              <div className="flex items-center justify-between text-xs text-slate-600 mb-1">
+                <span>Transparansi Layer</span>
+                <span className="font-mono tabular-nums font-medium text-slate-800">
+                  {Math.round(inaRiskOpacity * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={Math.round(inaRiskOpacity * 100)}
+                onChange={(e) => onChangeInaRiskOpacity(Number(e.target.value) / 100)}
+                aria-label="Opasitas layer inaRISK BNPB"
+                className="w-full h-1.5 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-sky-600"
+              />
+              {overlayStatus === "loading" && (
+                <p className="mt-1.5 text-[11px] text-slate-500">
+                  Memuat citra overlay inaRISK BNPB...
+                </p>
+              )}
+              {overlayStatus === "error" && (
+                <p className="mt-1.5 text-[11px] text-amber-700 flex items-center gap-1">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>Layer citra inaRISK sedang lambat merespons.</span>
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* Basemap Switcher */}
+          <div className="mt-2.5 pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2">
+            <span className="text-xs text-slate-500 whitespace-nowrap">Peta Dasar</span>
+            <div className="inline-flex items-center p-0.5 bg-slate-100 rounded-lg border border-slate-200">
+              <button
+                type="button"
+                onClick={() => setBasemap("osm")}
+                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                  basemap === "osm"
+                    ? "bg-white text-slate-900 shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <MapIcon className="w-3.5 h-3.5" />
+                <span>Peta Jalan</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setBasemap("satellite")}
+                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                  basemap === "satellite"
+                    ? "bg-white text-slate-900 shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <Satellite className="w-3.5 h-3.5" />
+                <span>Satelit</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Bottom-left floating Legend */}
+      <div className="absolute bottom-4 left-3 z-[400] max-w-[260px]">
+        <div className="bg-white/95 backdrop-blur-sm border border-slate-200 rounded-xl shadow-sm p-3 text-xs text-slate-700">
+          <button
+            type="button"
+            onClick={() => setLegendExpanded((v) => !v)}
+            className="w-full flex items-center justify-between gap-4 font-semibold text-slate-900"
+          >
+            <span>Legenda Peta Banjir</span>
+            <span className="text-[11px] font-medium text-sky-700">
+              {legendExpanded ? "Tutup" : "Buka"}
+            </span>
+          </button>
+
+          {legendExpanded && (
+            <div className="mt-2.5 space-y-1.5 border-t border-slate-100 pt-2">
+              <div className="flex items-center gap-2">
+                <span className="w-3 h-3 rounded-xs bg-emerald-600 shrink-0" />
+                <span>Risiko Rendah / Aman</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="w-3 h-3 rounded-xs bg-amber-500 shrink-0" />
+                <span>Risiko Sedang / Waspada</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="w-3 h-3 rounded-xs bg-red-600 shrink-0" />
+                <span>Risiko Tinggi / Bahaya</span>
+              </div>
+              <div className="flex items-center gap-2 pt-1 border-t border-slate-100">
+                <span className="w-3 h-3 rounded-full bg-sky-600 border-2 border-white shadow-xs shrink-0" />
+                <span>Laporan Banjir PetaBencana</span>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
