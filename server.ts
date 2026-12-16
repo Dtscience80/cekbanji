@@ -21,6 +21,15 @@ const inariskCache = new Map<
   CacheEntry<{ value: string | number | null; serviceName: string }>
 >();
 let petabencanaCache: CacheEntry<unknown> | null = null;
+const aiNewsCache = new Map<
+  string,
+  CacheEntry<{
+    location: string;
+    checkedAt: string;
+    summary: ParsedAiSummary;
+    sources: Array<{ url: string; title: string }>;
+  }>
+>();
 let risikoLayerCooldownUntil = 0;
 
 function getGeminiClient(): GoogleGenAI | null {
@@ -85,6 +94,66 @@ function parseThreePoints(text: string): ParsedAiSummary {
     saranMitigasi: saranMatch ? stripMarkdown(saranMatch[1]) : "",
     rawText: clean,
   };
+}
+
+const MODEL_TIMEOUT_MS: Record<string, number> = {
+  "gemini-4-hydrogen": 8500,
+  "gemini-3.5-flash-lite": 7500,
+  "gemini-3.8-flash": 4500,
+  "gemini-3.6-flash": 4500,
+};
+
+const NEWS_MODEL_CHAIN = [
+  "gemini-4-hydrogen",
+  "gemini-3.5-flash-lite",
+  "gemini-3.8-flash",
+  "gemini-3.6-flash",
+] as const;
+
+const CHAT_MODEL_CHAIN = [
+  "gemini-3.5-flash-lite",
+  "gemini-4-hydrogen",
+  "gemini-3.8-flash",
+  "gemini-3.6-flash",
+] as const;
+
+function isInvalidApiKeyError(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : "";
+  const status = (err as { status?: number })?.status;
+  return (
+    status === 401 ||
+    status === 403 ||
+    message.includes("API_KEY_INVALID") ||
+    message.includes("PERMISSION_DENIED")
+  );
+}
+
+async function runModelFallback<T extends { output_text?: string }>(
+  models: readonly string[],
+  invoke: (model: string, timeoutMs: number) => Promise<T>
+): Promise<{ result: T; modelUsed: string }> {
+  let lastError: unknown = null;
+
+  for (const model of models) {
+    const timeoutMs = MODEL_TIMEOUT_MS[model] ?? 6000;
+    try {
+      const result = await invoke(model, timeoutMs);
+      if (!result.output_text?.trim()) {
+        lastError = new Error(`Model ${model} returned empty output.`);
+        continue;
+      }
+      return { result, modelUsed: model };
+    } catch (err) {
+      lastError = err;
+      console.warn(`Fallback dari model ${model}:`, err instanceof Error ? err.message : err);
+      if (isInvalidApiKeyError(err)) {
+        throw err;
+      }
+      // Langsung ganti ke model berikutnya tanpa delay
+    }
+  }
+
+  throw lastError ?? new Error("Semua model Gemini mengalami error.");
 }
 
 async function startServer() {
@@ -243,7 +312,7 @@ async function startServer() {
       reason: lastReason,
       message:
         lastReason === "timeout"
-          ? "Server inaRISK BNPB melebihi batas waktu tunggu. Gunakan tombol Paksa Konek inaRISK, Layer Overlay Visual di peta, atau Cek Berita AI."
+          ? "Server inaRISK BNPB melebihi batas waktu tunggu. Gunakan tombol Konek Server, Layer Overlay Visual di peta, atau Cek Berita AI."
           : "Gagal terhubung ke server inaRISK BNPB (pembatasan akses/jaringan).",
     });
   });
@@ -341,6 +410,7 @@ async function startServer() {
         : "";
     const lat = Number(req.body?.lat);
     const lon = Number(req.body?.lon);
+    const force = req.body?.force === true;
 
     if (!locationName) {
       res.status(400).json({
@@ -348,6 +418,20 @@ async function startServer() {
         error: "Nama wilayah atau alamat wajib diisi sebelum mengecek berita AI.",
       });
       return;
+    }
+
+    const cacheKey = locationName.toLowerCase();
+    const now = Date.now();
+    if (!force) {
+      const cached = aiNewsCache.get(cacheKey);
+      if (cached && cached.expiresAt > now) {
+        res.json({
+          ok: true,
+          ...cached.data,
+          cached: true,
+        });
+        return;
+      }
     }
 
     const ai = getGeminiClient();
@@ -377,14 +461,24 @@ Berikan ringkasan dalam Bahasa Indonesia yang faktual, ringkas, dan tepat dalam 
 3. Saran Rute & Mitigasi: (berikan saran praktis untuk warga/pengendara di area tersebut)`;
 
     try {
-      const interaction = await ai.interactions.create({
-        model: "gemini-4-hydrogen",
-        input: prompt,
-        system_instruction:
-          "Anda adalah asisten informasi kebencanaan banjir Indonesia yang akurat dan ringkas. Selalu gunakan pencarian web untuk memeriksa berita terbaru hari ini. Jangan mengarang peristiwa banjir jika tidak ditemukan di berita terbaru; nyatakan dengan jelas jika tidak ada laporan banjir terbaru hari ini.",
-        tools: [{ type: "google_search" }],
-        store: false,
-      });
+      const { result: interaction, modelUsed } = await runModelFallback(
+        NEWS_MODEL_CHAIN,
+        (model, timeoutMs) =>
+          ai.interactions.create(
+            {
+              model,
+              input: prompt,
+              system_instruction:
+                "Anda adalah asisten informasi kebencanaan banjir Indonesia yang akurat dan ringkas. Selalu gunakan pencarian web untuk memeriksa berita terbaru hari ini. Jangan mengarang peristiwa banjir jika tidak ditemukan di berita terbaru; nyatakan dengan jelas jika tidak ada laporan banjir terbaru hari ini.",
+              ...(model === "gemini-4-hydrogen"
+                ? { generation_config: { thinking_level: "low" } }
+                : {}),
+              tools: [{ type: "google_search" }],
+              store: false,
+            },
+            { maxRetries: 0, timeout: timeoutMs }
+          )
+      );
 
       const outputText = interaction.output_text?.trim() || "";
       const sourcesMap = new Map<string, { url: string; title: string }>();
@@ -409,28 +503,48 @@ Berikan ringkasan dalam Bahasa Indonesia yang faktual, ringkas, dan tepat dalam 
       }
 
       const parsed = parseThreePoints(outputText);
-
-      res.json({
-        ok: true,
+      const payload = {
         location: locationName,
         checkedAt: new Date().toISOString(),
         summary: parsed,
         sources: Array.from(sourcesMap.values()),
+      };
+
+      aiNewsCache.set(cacheKey, {
+        data: payload,
+        expiresAt: Date.now() + 3 * 60 * 1000,
+      });
+
+      res.json({
+        ok: true,
+        ...payload,
+        modelUsed,
+        cached: false,
       });
     } catch (err) {
       console.error("Gemini API error:", err);
       const message =
         err instanceof Error ? err.message : "Terjadi kesalahan pada layanan AI.";
+      const status = (err as { status?: number })?.status;
       const isKeyError =
+        status === 403 ||
         message.includes("API_KEY_INVALID") ||
         message.includes("PERMISSION_DENIED") ||
         message.includes("403") ||
         message.includes("400");
+      const isQuotaError =
+        status === 429 ||
+        message.includes("429") ||
+        message.includes("RESOURCE_EXHAUSTED") ||
+        message.includes("too_many_requests") ||
+        message.toLowerCase().includes("quota");
 
-      res.status(isKeyError ? 403 : 500).json({
+      res.status(isKeyError ? 403 : isQuotaError ? 429 : 500).json({
         ok: false,
         error: isKeyError
           ? "Kunci API Gemini tidak valid atau tidak memiliki izin. Periksa Settings > Secrets."
+          : isQuotaError
+          ? "Kuota sementara layanan AI / Google Search Grounding sedang penuh (429). Tunggu beberapa saat lalu klik Perbarui, atau gunakan API Key berbayar di Settings > Secrets."
           : "Gagal mengambil ringkasan berita banjir terbaru dari AI. Silakan coba beberapa saat lagi.",
       });
     }
@@ -495,9 +609,9 @@ Informasi Pembuat / PIC (Person in Charge) Web ini:
 Pengetahuan lengkap tentang web CekBanjir ID:
 1. Pencarian Lokasi: Menggunakan Nominatim OpenStreetMap (khusus Indonesia), tombol "Gunakan Lokasi Saya" (GPS), 4 contoh cepat (Jl. Dayeuhkolot Bandung, Baleendah Kab. Bandung, Kemang Jakarta Selatan, Bekasi Utara), dan 5 riwayat pencarian terakhir di localStorage.
 2. Sumber Data Banjir:
-   - inaRISK BNPB: Kajian risiko/bahaya banjir historis jangka panjang (Aman/NoData, Rendah 0.01-0.33, Sedang 0.34-0.66, Tinggi >0.66). Tersedia tombol "Paksa Konek inaRISK" untuk memaksa koneksi ulang ke semua endpoint BNPB sekaligus (melewati cache) serta fallback langsung dari browser, dan tombol "Unduh JSON" untuk mengunduh data titik tersebut.
+   - inaRISK BNPB: Kajian risiko/bahaya banjir historis jangka panjang (Aman/NoData, Rendah 0.01-0.33, Sedang 0.34-0.66, Tinggi >0.66). Tersedia tombol "Konek Server" untuk memaksa koneksi ulang ke semua endpoint BNPB sekaligus (melewati cache) serta fallback langsung dari browser, dan tombol "Unduh JSON" untuk mengunduh data titik tersebut.
    - PetaBencana.id: Laporan genangan aktif real-time 72 jam terakhir dari warga/instansi, disaring dengan rumus jarak Haversine dalam radius 2 km, 5 km, atau 10 km.
-   - Cek Berita Banjir Hari Ini (AI): Ringkasan berita harian terkini menggunakan pencarian web terverifikasi.
+   - Info & Berita Banjir Hari Ini (AI): Ringkasan berita harian terkini yang otomatis dimuat untuk wilayah yang sedang dicek menggunakan pencarian web terverifikasi.
 3. Peta Interaktif (Leaflet.js): Mendukung overlay peta risiko inaRISK BNPB dengan slider transparansi 0-100%, tombol muat ulang layer, pengalih basemap (Peta Jalan OSM vs Citra Satelit Esri), penanda laporan aktif, serta panel kiri yang bisa di-minimize/dimunculkan untuk tampilan peta layar penuh.
 4. Informasi Darurat & Keselamatan: Kontak darurat BNPB (117), BASARNAS (115), Layanan Darurat (112), PLN (123), Ambulans (119), Polri (110), panduan sebelum/saat/sesudah banjir, serta keselamatan berkendara/transportasi saat genangan.
 5. Mode Demo: Simulasi data realistis untuk uji coba UI atau presentasi tanpa bergantung pada kondisi jaringan lapangan.
@@ -535,12 +649,22 @@ Aturan menjawab:
     });
 
     try {
-      const interaction = await ai.interactions.create({
-        model: "gemini-3.5-flash-lite",
-        input: turnSteps,
-        system_instruction: systemInstruction,
-        store: false,
-      });
+      const { result: interaction, modelUsed } = await runModelFallback(
+        CHAT_MODEL_CHAIN,
+        (model, timeoutMs) =>
+          ai.interactions.create(
+            {
+              model,
+              input: turnSteps,
+              system_instruction: systemInstruction,
+              ...(model === "gemini-4-hydrogen"
+                ? { generation_config: { thinking_level: "low" } }
+                : {}),
+              store: false,
+            },
+            { maxRetries: 0, timeout: timeoutMs }
+          )
+      );
 
       const reply = interaction.output_text?.trim();
       if (!reply) {
@@ -551,21 +675,31 @@ Aturan menjawab:
         return;
       }
 
-      res.json({ ok: true, reply });
+      res.json({ ok: true, reply, modelUsed });
     } catch (err) {
       console.error("Gemini chat-help error:", err);
       const message =
         err instanceof Error ? err.message : "Terjadi kesalahan pada layanan AI.";
+      const status = (err as { status?: number })?.status;
       const isKeyError =
+        status === 403 ||
         message.includes("API_KEY_INVALID") ||
         message.includes("PERMISSION_DENIED") ||
         message.includes("403") ||
         message.includes("400");
+      const isQuotaError =
+        status === 429 ||
+        message.includes("429") ||
+        message.includes("RESOURCE_EXHAUSTED") ||
+        message.includes("too_many_requests") ||
+        message.toLowerCase().includes("quota");
 
-      res.status(isKeyError ? 403 : 500).json({
+      res.status(isKeyError ? 403 : isQuotaError ? 429 : 500).json({
         ok: false,
         error: isKeyError
           ? "Kunci API Gemini tidak valid atau tidak memiliki izin. Periksa Settings > Secrets."
+          : isQuotaError
+          ? "Kuota permintaan asisten AI sementara penuh (429). Silakan tunggu beberapa detik lalu coba lagi."
           : "Gagal memproses pertanyaan di asisten AI. Silakan coba beberapa saat lagi.",
       });
     }

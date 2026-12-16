@@ -25,27 +25,25 @@ export default function AiNewsCard({
 
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
-      <div className="space-y-1">
-        <div className="text-xs font-medium text-slate-500">
-          Pemantauan Berita & Laporan Harian (Google Search Grounding)
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="text-xs font-medium text-slate-500">
+            Pemantauan Berita &amp; Info Harian (Google Search AI)
+          </div>
+          <h2 className="text-sm font-bold text-slate-900 mt-0.5 flex items-center gap-1.5">
+            <Newspaper className="w-4 h-4 text-sky-600 shrink-0" />
+            <span className="truncate">Info &amp; Berita Banjir Hari Ini</span>
+          </h2>
         </div>
+
         <button
           type="button"
           onClick={onCheckNews}
           disabled={isLoading}
-          className="w-full h-11 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-65 text-white text-sm font-semibold transition-colors flex items-center justify-center gap-2 cursor-pointer"
+          className="h-8 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
-          {isLoading ? (
-            <>
-              <RefreshCw className="w-4 h-4 animate-spin shrink-0" />
-              <span>Mencari Berita Banjir Terkini...</span>
-            </>
-          ) : (
-            <>
-              <Newspaper className="w-4 h-4 shrink-0" />
-              <span>Cek Info &amp; Berita Banjir Hari Ini (AI)</span>
-            </>
-          )}
+          <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? "animate-spin" : ""}`} />
+          <span>{isLoading ? "Memuat..." : "Perbarui"}</span>
         </button>
       </div>
 
@@ -57,9 +55,12 @@ export default function AiNewsCard({
 
       {isLoading && (
         <div className="space-y-2.5 pt-1">
-          <div className="h-4 w-3/4 bg-slate-100 rounded animate-pulse" />
-          <div className="h-12 w-full bg-slate-100 rounded-lg animate-pulse" />
-          <div className="h-12 w-full bg-slate-100 rounded-lg animate-pulse" />
+          <div className="text-xs text-slate-500">
+            Mengumpulkan info &amp; berita banjir terkini sekitar{" "}
+            <span className="font-semibold text-slate-700">{locationName}</span>...
+          </div>
+          <div className="h-14 w-full bg-slate-100 rounded-lg animate-pulse" />
+          <div className="h-14 w-full bg-slate-100 rounded-lg animate-pulse" />
         </div>
       )}
 
@@ -67,9 +68,9 @@ export default function AiNewsCard({
         <div className="pt-2 border-t border-slate-100 space-y-3">
           <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
             <span className="font-medium text-slate-700 truncate">
-              Ringkasan: {result.location}
+              Wilayah: {result.location}
             </span>
-            <span className="shrink-0">
+            <span className="shrink-0 tabular-nums">
               {result.isDemo
                 ? "Simulasi Demo"
                 : formatRelativeTimeId(result.checkedAt)}
@@ -77,7 +78,7 @@ export default function AiNewsCard({
           </div>
 
           {hasStructuredPoints ? (
-            <div className="space-y-2.5 text-xs leading-relaxed">
+            <div className="space-y-2 text-xs leading-relaxed">
               {result.summary.statusTerkini && (
                 <div className="rounded-lg bg-slate-50 border border-slate-200/80 p-3">
                   <div className="font-bold text-slate-900 mb-0.5">
@@ -134,7 +135,7 @@ export default function AiNewsCard({
               </ul>
             ) : (
               <p className="text-[11px] text-slate-500">
-                Tidak ada tautan eksternal tambahan yang dilampirkan untuk kueri "{locationName}".
+                Tidak ada tautan eksternal tambahan yang dilampirkan untuk kueri &ldquo;{locationName}&rdquo;.
               </p>
             )}
           </div>

@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
   Copy,
-  MapPin,
-  PanelLeftClose,
-  PanelLeftOpen,
   PhoneCall,
-  Waves,
 } from "lucide-react";
 import AiNewsCard from "./components/AiNewsCard";
 import FloodMap from "./components/FloodMap";
@@ -69,7 +68,7 @@ export default function App() {
 
   const [selectedReportId, setSelectedReportId] = useState<string | null>(null);
   const [showInaRiskLayer, setShowInaRiskLayer] = useState(true);
-  const [inaRiskOpacity, setInaRiskOpacity] = useState(0.65);
+  const [inaRiskOpacity, setInaRiskOpacity] = useState(0.35);
 
   const [isGpsLoading, setIsGpsLoading] = useState(false);
   const [gpsError, setGpsError] = useState<string | null>(null);
@@ -83,6 +82,7 @@ export default function App() {
 
   const mapSectionRef = useRef<HTMLDivElement | null>(null);
   const activeFetchIdRef = useRef(0);
+  const activeAiFetchIdRef = useRef(0);
 
   const saveToHistory = useCallback((loc: SearchLocation) => {
     setHistory((prev) => {
@@ -108,8 +108,6 @@ export default function App() {
       const fetchId = ++activeFetchIdRef.current;
       setIsLoadingData(true);
       setSelectedReportId(null);
-      setAiResult(null);
-      setAiError(null);
 
       if (demoActive) {
         const demo = getDemoDataForLocation(loc.shortName, loc.lat, loc.lon);
@@ -191,7 +189,7 @@ export default function App() {
           rawValue: null,
           unavailable: true,
           errorMessage:
-            "Server inaRISK BNPB sedang lambat atau membatasi akses (CORS/timeout). Klik 'Paksa Konek inaRISK' untuk mencoba koneksi ulang atau aktifkan Layer Overlay Visual di peta.",
+            "Server inaRISK BNPB sedang lambat atau membatasi akses (CORS/timeout). Klik 'Konek Server' untuk mencoba koneksi ulang atau aktifkan Layer Overlay Visual di peta.",
         };
       };
 
@@ -277,10 +275,81 @@ export default function App() {
     []
   );
 
-  // Muat data awal & setiap lokasi atau Mode Demo berubah
+  const runAiNewsCheck = useCallback(
+    async (loc: SearchLocation, demoActive: boolean, forceRefresh = false) => {
+      const aiFetchId = ++activeAiFetchIdRef.current;
+      setIsAiLoading(true);
+      setAiError(null);
+      if (!forceRefresh) {
+        setAiResult(null);
+      }
+
+      if (demoActive) {
+        const demo = getDemoDataForLocation(loc.shortName, loc.lat, loc.lon);
+        setTimeout(() => {
+          if (aiFetchId !== activeAiFetchIdRef.current) return;
+          setAiResult(demo.aiResult);
+          setIsAiLoading(false);
+        }, 300);
+        return;
+      }
+
+      try {
+        const res = await fetch("/api/cek-berita-ai", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            locationName: loc.shortName,
+            lat: loc.lat,
+            lon: loc.lon,
+            force: forceRefresh,
+          }),
+          signal: AbortSignal.timeout(28000),
+        });
+
+        const json = (await res.json()) as {
+          ok: boolean;
+          error?: string;
+          location?: string;
+          checkedAt?: string;
+          summary?: AiNewsResult["summary"];
+          sources?: AiNewsResult["sources"];
+        };
+
+        if (aiFetchId !== activeAiFetchIdRef.current) return;
+
+        if (!res.ok || !json.ok || !json.summary) {
+          setAiError(
+            json.error || "Gagal memuat ringkasan berita banjir terbaru dari layanan AI."
+          );
+          return;
+        }
+
+        setAiResult({
+          location: json.location || loc.shortName,
+          checkedAt: json.checkedAt || new Date().toISOString(),
+          summary: json.summary,
+          sources: json.sources ?? [],
+        });
+      } catch {
+        if (aiFetchId !== activeAiFetchIdRef.current) return;
+        setAiError(
+          "Waktu tunggu habis atau koneksi ke layanan AI terganggu. Klik Perbarui untuk mencoba lagi."
+        );
+      } finally {
+        if (aiFetchId === activeAiFetchIdRef.current) {
+          setIsAiLoading(false);
+        }
+      }
+    },
+    []
+  );
+
+  // Muat data peta & jalankan cek berita AI otomatis saat web dibuka atau lokasi berubah
   useEffect(() => {
     fetchFloodData(currentLocation, isDemoMode);
-  }, [currentLocation, isDemoMode, fetchFloodData]);
+    runAiNewsCheck(currentLocation, isDemoMode, false);
+  }, [currentLocation, isDemoMode, fetchFloodData, runAiNewsCheck]);
 
   // Filter laporan berdasarkan radius aktif (2 / 5 / 10 km)
   const filteredReports = useMemo(
@@ -304,6 +373,9 @@ export default function App() {
       setGpsError(null);
       setCurrentLocation(loc);
       saveToHistory(loc);
+      if (typeof window !== "undefined" && window.innerWidth < 1024) {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
     },
     [saveToHistory]
   );
@@ -372,65 +444,37 @@ export default function App() {
     }
   }, []);
 
-  const handleCheckAiNews = useCallback(async () => {
-    setIsAiLoading(true);
-    setAiError(null);
+  const handleCheckAiNews = useCallback(() => {
+    runAiNewsCheck(currentLocation, isDemoMode, true);
+  }, [currentLocation, isDemoMode, runAiNewsCheck]);
 
-    if (isDemoMode) {
-      const demo = getDemoDataForLocation(
-        currentLocation.shortName,
-        currentLocation.lat,
-        currentLocation.lon
-      );
-      setTimeout(() => {
-        setAiResult(demo.aiResult);
-        setIsAiLoading(false);
-      }, 350);
-      return;
-    }
-
-    try {
-      const res = await fetch("/api/cek-berita-ai", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          locationName: currentLocation.shortName,
-          lat: currentLocation.lat,
-          lon: currentLocation.lon,
-        }),
-        signal: AbortSignal.timeout(25000),
-      });
-
-      const json = (await res.json()) as {
-        ok: boolean;
-        error?: string;
-        location?: string;
-        checkedAt?: string;
-        summary?: AiNewsResult["summary"];
-        sources?: AiNewsResult["sources"];
-      };
-
-      if (!res.ok || !json.ok || !json.summary) {
-        setAiError(
-          json.error || "Gagal memuat ringkasan berita banjir terbaru dari layanan AI."
+  const handlePickMapPoint = useCallback(
+    async (lat: number, lon: number) => {
+      let label = `Titik Peta (${lat.toFixed(4)}, ${lon.toFixed(4)})`;
+      try {
+        const revRes = await fetch(
+          `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}`,
+          { signal: AbortSignal.timeout(5000) }
         );
-        return;
+        if (revRes.ok) {
+          const revData = (await revRes.json()) as { display_name?: string };
+          if (revData.display_name) {
+            label = formatShortLocationName(revData.display_name);
+          }
+        }
+      } catch {
+        // Gunakan label koordinat jika reverse geocoding tidak merespons
       }
 
-      setAiResult({
-        location: json.location || currentLocation.shortName,
-        checkedAt: json.checkedAt || new Date().toISOString(),
-        summary: json.summary,
-        sources: json.sources ?? [],
+      handleSelectLocation({
+        name: label,
+        shortName: label,
+        lat,
+        lon,
       });
-    } catch {
-      setAiError(
-        "Waktu tunggu habis atau koneksi ke layanan AI terganggu. Silakan coba lagi."
-      );
-    } finally {
-      setIsAiLoading(false);
-    }
-  }, [currentLocation, isDemoMode]);
+    },
+    [handleSelectLocation]
+  );
 
   const handleSelectReport = useCallback((report: FloodReport) => {
     setSelectedReportId(report.id);
@@ -632,36 +676,19 @@ export default function App() {
       {/* Compact Header */}
       <header className="h-14 bg-white border-b border-slate-200 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4 shrink-0 z-30">
         <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-          <button
-            type="button"
-            onClick={() => setIsSidebarOpen((v) => !v)}
-            aria-label={isSidebarOpen ? "Sembunyikan menu kiri" : "Tampilkan menu kiri"}
-            title={isSidebarOpen ? "Sembunyikan Menu" : "Tampilkan Menu"}
-            className="h-9 px-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-          >
-            {isSidebarOpen ? (
-              <>
-                <PanelLeftClose className="w-4 h-4 text-slate-600" />
-                <span className="hidden sm:inline">Sembunyikan</span>
-              </>
-            ) : (
-              <>
-                <PanelLeftOpen className="w-4 h-4 text-sky-600" />
-                <span>Menu</span>
-              </>
-            )}
-          </button>
-
           <img
             src="/assets/aistudio/Logo_BRIN_9a044316.png"
             alt="Logo BRIN - Badan Riset dan Inovasi Nasional"
             referrerPolicy="no-referrer"
             className="h-6 sm:h-7 w-auto object-contain shrink-0"
           />
-          <span className="hidden sm:inline-block h-6 w-px bg-slate-200 shrink-0" aria-hidden="true" />
-          <div className="hidden sm:flex w-7 h-7 rounded-lg bg-sky-600 text-white items-center justify-center shrink-0">
-            <Waves className="w-4 h-4" />
-          </div>
+          <span className="h-6 w-px bg-slate-200 shrink-0" aria-hidden="true" />
+          <img
+            src="/assets/aistudio/cekbanjir_favicon_ebf60fa3.png"
+            alt="Logo CekBanjir ID"
+            referrerPolicy="no-referrer"
+            className="h-8 w-8 sm:h-9 sm:w-9 object-contain shrink-0"
+          />
           <div className="flex items-baseline gap-2 min-w-0">
             <span className="text-sm sm:text-base font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
               CekBanjir ID
@@ -707,132 +734,151 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Split Workspace: Left Panel (collapsible) + Map */}
+      {/* Main Split Workspace: Left Panel (collapsible like Google Maps) + Map */}
       <main
-        className={`flex-1 flex flex-col lg:grid lg:min-h-0 lg:h-[calc(100vh-3.5rem-2.25rem)] ${
+        className={`relative flex-1 flex flex-col lg:grid lg:min-h-0 lg:h-[calc(100vh-3.5rem-2.25rem)] ${
           isSidebarOpen ? "lg:grid-cols-[440px_1fr]" : "lg:grid-cols-[1fr]"
         }`}
       >
         {/* Sidebar / Control & Results Panel */}
         {isSidebarOpen && (
-          <aside className="bg-slate-50 border-b lg:border-b-0 lg:border-r border-slate-200 lg:overflow-y-auto p-4 space-y-4">
-            <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200/80">
-              <div className="text-xs font-semibold text-slate-700 truncate">
-                Pencarian &amp; Status Wilayah
+          <aside className="contents lg:block bg-slate-50 lg:border-r border-slate-200 lg:overflow-y-auto lg:p-4 lg:space-y-4">
+            {/* Mobile-only top block: Search stays at very top (order-1), above the Map (order-2) */}
+            <div className="order-1 p-3 pb-2 bg-slate-50 border-b border-slate-200/80 space-y-2.5 lg:p-0 lg:pb-0 lg:border-b-0 lg:space-y-4">
+              <div className="flex lg:hidden items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-700 truncate">
+                  Pencarian &amp; Status Wilayah
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setIsSidebarOpen(false)}
+                  aria-label="Sembunyikan panel pencarian dan info"
+                  className="h-7 px-2.5 rounded-lg bg-white border border-slate-200 shadow-xs text-slate-700 hover:bg-slate-100 text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <ChevronUp className="w-3.5 h-3.5" />
+                  <span>Minimize</span>
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setIsSidebarOpen(false)}
-                className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <PanelLeftClose className="w-3.5 h-3.5" />
-                <span>Minimize</span>
-              </button>
+
+              {isDemoMode && (
+                <div className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 leading-relaxed">
+                  <strong>Mode Demo Aktif:</strong> Menampilkan simulasi data banjir realistis
+                  untuk pengujian UI. Matikan toggle di kanan atas untuk data live.
+                </div>
+              )}
+
+              <SearchPanel
+                currentLocation={currentLocation}
+                history={history}
+                isGpsLoading={isGpsLoading}
+                gpsError={gpsError}
+                onSelectLocation={handleSelectLocation}
+                onUseGps={handleUseGps}
+                onClearHistory={handleClearHistory}
+              />
             </div>
 
-            {isDemoMode && (
-              <div className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 leading-relaxed">
-                <strong>Mode Demo Aktif:</strong> Menampilkan simulasi data banjir realistis
-                untuk pengujian UI. Matikan toggle di kanan atas untuk data live.
+            {/* Detail Status, AI News & Info block: order-3 below Map on mobile, directly under Search on desktop */}
+            <div className="order-3 p-4 pt-3 bg-slate-50 space-y-4 lg:p-0">
+              <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 px-0.5">
+                <span className="tabular-nums truncate">
+                  {lastCheckedAt
+                    ? `Diperiksa: ${new Intl.DateTimeFormat("id-ID", {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                        timeZone: "Asia/Jakarta",
+                      }).format(lastCheckedAt)} WIB`
+                    : "Memeriksa data..."}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCopySummary}
+                  className="inline-flex items-center gap-1 font-semibold text-sky-700 hover:text-sky-800 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {copiedSummary ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                      <span className="text-emerald-700">Ringkasan Tersalin</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Salin Ringkasan</span>
+                    </>
+                  )}
+                </button>
               </div>
-            )}
 
-          <SearchPanel
-            currentLocation={currentLocation}
-            history={history}
-            isGpsLoading={isGpsLoading}
-            gpsError={gpsError}
-            onSelectLocation={handleSelectLocation}
-            onUseGps={handleUseGps}
-            onClearHistory={handleClearHistory}
-          />
+              <StatusCards
+                isLoadingData={isLoadingData}
+                isForcingInaRisk={isForcingInaRisk}
+                inaRisk={inaRisk}
+                petaBencana={petaBencanaResult}
+                radiusKm={radiusKm}
+                onChangeRadius={setRadiusKm}
+                selectedReportId={selectedReportId}
+                onSelectReport={handleSelectReport}
+                onEnableMapLayer={handleEnableMapLayer}
+                onForceConnectInaRisk={handleForceConnectInaRisk}
+                onDownloadInaRiskJson={handleDownloadInaRiskJson}
+                isDemoMode={isDemoMode}
+              />
 
-          <div className="lg:hidden">
-            <button
-              type="button"
-              onClick={() =>
-                mapSectionRef.current?.scrollIntoView({ behavior: "smooth" })
-              }
-              className="w-full h-10 rounded-xl border border-sky-200 bg-sky-50 text-sky-800 text-xs font-semibold flex items-center justify-center gap-1.5"
-            >
-              <MapPin className="w-3.5 h-3.5" />
-              <span>Lihat Peta Interaktif di Bawah</span>
-            </button>
-          </div>
+              <AiNewsCard
+                locationName={currentLocation.shortName}
+                isLoading={isAiLoading}
+                result={aiResult}
+                error={aiError}
+                onCheckNews={handleCheckAiNews}
+              />
 
-          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 px-0.5">
-            <span className="tabular-nums truncate">
-              {lastCheckedAt
-                ? `Diperiksa: ${new Intl.DateTimeFormat("id-ID", {
-                    hour: "2-digit",
-                    minute: "2-digit",
-                    timeZone: "Asia/Jakarta",
-                  }).format(lastCheckedAt)} WIB`
-                : "Memeriksa data..."}
-            </span>
-            <button
-              type="button"
-              onClick={handleCopySummary}
-              className="inline-flex items-center gap-1 font-semibold text-sky-700 hover:text-sky-800 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {copiedSummary ? (
-                <>
-                  <Check className="w-3.5 h-3.5 text-emerald-600" />
-                  <span className="text-emerald-700">Ringkasan Tersalin</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="w-3.5 h-3.5" />
-                  <span>Salin Ringkasan</span>
-                </>
-              )}
-            </button>
-          </div>
-
-          <StatusCards
-            isLoadingData={isLoadingData}
-            isForcingInaRisk={isForcingInaRisk}
-            inaRisk={inaRisk}
-            petaBencana={petaBencanaResult}
-            radiusKm={radiusKm}
-            onChangeRadius={setRadiusKm}
-            selectedReportId={selectedReportId}
-            onSelectReport={handleSelectReport}
-            onEnableMapLayer={handleEnableMapLayer}
-            onForceConnectInaRisk={handleForceConnectInaRisk}
-            onDownloadInaRiskJson={handleDownloadInaRiskJson}
-            isDemoMode={isDemoMode}
-          />
-
-          <AiNewsCard
-            locationName={currentLocation.shortName}
-            isLoading={isAiLoading}
-            result={aiResult}
-            error={aiError}
-            onCheckNews={handleCheckAiNews}
-          />
-
-            <SafetyInfoSection />
+              <SafetyInfoSection />
+            </div>
           </aside>
         )}
 
-        {/* Interactive Map Area */}
-        <section
-          ref={mapSectionRef}
-          className={`${
-            isSidebarOpen ? "h-[480px] sm:h-[540px]" : "h-[calc(100vh-3.5rem-2.5rem)] min-h-[500px]"
-          } lg:h-full w-full relative`}
-          aria-label="Peta Interaktif Pemantauan Banjir"
-        >
-          {!isSidebarOpen && (
+        {/* Google Maps-style Minimize Side Panel Tab (<) on Desktop */}
+        {isSidebarOpen && (
+          <div className="hidden lg:flex items-center absolute left-[440px] top-1/2 -translate-y-1/2 z-[450] group pointer-events-none">
             <button
               type="button"
-              onClick={() => setIsSidebarOpen(true)}
-              className="absolute top-3 right-14 z-[410] h-10 px-3.5 rounded-xl bg-white/95 backdrop-blur-sm border border-slate-200 shadow-sm hover:bg-slate-50 text-slate-900 text-xs font-semibold inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
+              onClick={() => setIsSidebarOpen(false)}
+              aria-label="Sembunyikan panel samping"
+              className="pointer-events-auto w-6 h-12 bg-white hover:bg-slate-50 border border-l-0 border-slate-200 rounded-r-lg shadow-[2px_1px_8px_rgba(15,23,42,0.14)] flex items-center justify-center text-slate-600 hover:text-slate-900 transition-colors cursor-pointer"
             >
-              <PanelLeftOpen className="w-4 h-4 text-sky-600" />
-              <span>Tampilkan Menu Kiri</span>
+              <ChevronLeft className="w-4 h-4" />
             </button>
+            <span className="ml-2 px-2.5 py-1 rounded-md bg-slate-900 text-white text-xs font-medium whitespace-nowrap shadow-md opacity-0 group-hover:opacity-100 transition-opacity duration-150">
+              Ciutkan panel samping
+            </span>
+          </div>
+        )}
+
+        {/* Interactive Map Area (placed near top on mobile: order-2 right below search) */}
+        <section
+          ref={mapSectionRef}
+          className={`order-2 lg:order-none ${
+            isSidebarOpen
+              ? "h-[290px] sm:h-[340px]"
+              : "h-[calc(100vh-3.5rem-2.5rem)] min-h-[480px]"
+          } lg:h-full w-full relative border-b lg:border-b-0 border-slate-200`}
+          aria-label="Peta Interaktif Pemantauan Banjir"
+        >
+          {/* Google Maps-style Expand Side Panel Tab (>) when collapsed */}
+          {!isSidebarOpen && (
+            <div className="absolute left-0 top-1/2 -translate-y-1/2 z-[450] flex items-center group pointer-events-none">
+              <button
+                type="button"
+                onClick={() => setIsSidebarOpen(true)}
+                aria-label="Tampilkan panel samping"
+                className="pointer-events-auto w-6 h-12 bg-white hover:bg-slate-50 border border-l-0 border-slate-200 rounded-r-lg shadow-[2px_1px_8px_rgba(15,23,42,0.16)] flex items-center justify-center text-slate-600 hover:text-slate-900 transition-colors cursor-pointer"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+              <span className="ml-2 px-2.5 py-1 rounded-md bg-slate-900 text-white text-xs font-medium whitespace-nowrap shadow-md opacity-0 group-hover:opacity-100 transition-opacity duration-150">
+                Tampilkan panel samping
+              </span>
+            </div>
           )}
 
           <FloodMap
@@ -842,6 +888,7 @@ export default function App() {
             reports={filteredReports}
             selectedReportId={selectedReportId}
             onSelectReport={(id) => setSelectedReportId(id)}
+            onPickMapPoint={handlePickMapPoint}
             showInaRiskLayer={showInaRiskLayer}
             onToggleInaRiskLayer={setShowInaRiskLayer}
             inaRiskOpacity={inaRiskOpacity}

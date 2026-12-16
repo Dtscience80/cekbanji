@@ -6,6 +6,7 @@ interface ApiRequest {
     locationName?: unknown;
     lat?: unknown;
     lon?: unknown;
+    force?: unknown;
   };
 }
 
@@ -13,6 +14,19 @@ interface ApiResponse {
   status: (code: number) => ApiResponse;
   json: (body: unknown) => void;
 }
+
+const aiNewsCache = new Map<
+  string,
+  {
+    expiresAt: number;
+    payload: {
+      location: string;
+      checkedAt: string;
+      summary: ReturnType<typeof parseThreePoints>;
+      sources: Array<{ url: string; title: string }>;
+    };
+  }
+>();
 
 function isSafeHttpUrl(rawUrl: string): boolean {
   try {
@@ -49,6 +63,31 @@ function parseThreePoints(text: string) {
   };
 }
 
+const MODEL_TIMEOUT_MS: Record<string, number> = {
+  "gemini-4-hydrogen": 8500,
+  "gemini-3.5-flash-lite": 7500,
+  "gemini-3.8-flash": 4500,
+  "gemini-3.6-flash": 4500,
+};
+
+const NEWS_MODEL_CHAIN = [
+  "gemini-4-hydrogen",
+  "gemini-3.5-flash-lite",
+  "gemini-3.8-flash",
+  "gemini-3.6-flash",
+] as const;
+
+function isInvalidApiKeyError(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : "";
+  const status = (err as { status?: number })?.status;
+  return (
+    status === 401 ||
+    status === 403 ||
+    message.includes("API_KEY_INVALID") ||
+    message.includes("PERMISSION_DENIED")
+  );
+}
+
 export default async function handler(req: ApiRequest, res: ApiResponse) {
   if (req.method !== "POST") {
     res.status(405).json({ ok: false, error: "Method not allowed" });
@@ -61,6 +100,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       : "";
   const lat = Number(req.body?.lat);
   const lon = Number(req.body?.lon);
+  const force = req.body?.force === true;
 
   if (!locationName) {
     res.status(400).json({
@@ -68,6 +108,20 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       error: "Nama wilayah atau alamat wajib diisi sebelum mengecek berita AI.",
     });
     return;
+  }
+
+  const cacheKey = locationName.toLowerCase();
+  const now = Date.now();
+  if (!force) {
+    const cached = aiNewsCache.get(cacheKey);
+    if (cached && cached.expiresAt > now) {
+      res.status(200).json({
+        ok: true,
+        ...cached.payload,
+        cached: true,
+      });
+      return;
+    }
   }
 
   const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -110,14 +164,45 @@ Berikan ringkasan dalam Bahasa Indonesia yang faktual, ringkas, dan tepat dalam 
 3. Saran Rute & Mitigasi: (berikan saran praktis untuk warga/pengendara di area tersebut)`;
 
   try {
-    const interaction = await ai.interactions.create({
-      model: "gemini-4-hydrogen",
-      input: prompt,
-      system_instruction:
-        "Anda adalah asisten informasi kebencanaan banjir Indonesia yang akurat dan ringkas. Selalu gunakan pencarian web untuk memeriksa berita terbaru hari ini. Jangan mengarang peristiwa banjir jika tidak ditemukan di berita terbaru; nyatakan dengan jelas jika tidak ada laporan banjir terbaru hari ini.",
-      tools: [{ type: "google_search" }],
-      store: false,
-    });
+    let interaction: Awaited<ReturnType<typeof ai.interactions.create>> | null = null;
+    let modelUsed: string = NEWS_MODEL_CHAIN[0];
+    let lastError: unknown = null;
+
+    for (const model of NEWS_MODEL_CHAIN) {
+      const timeoutMs = MODEL_TIMEOUT_MS[model] ?? 6000;
+      try {
+        const resModel = await ai.interactions.create(
+          {
+            model,
+            input: prompt,
+            system_instruction:
+              "Anda adalah asisten informasi kebencanaan banjir Indonesia yang akurat dan ringkas. Selalu gunakan pencarian web untuk memeriksa berita terbaru hari ini. Jangan mengarang peristiwa banjir jika tidak ditemukan di berita terbaru; nyatakan dengan jelas jika tidak ada laporan banjir terbaru hari ini.",
+            ...(model === "gemini-4-hydrogen"
+              ? { generation_config: { thinking_level: "low" } }
+              : {}),
+            tools: [{ type: "google_search" }],
+            store: false,
+          },
+          { maxRetries: 0, timeout: timeoutMs }
+        );
+        if (!resModel.output_text?.trim()) {
+          lastError = new Error(`Model ${model} returned empty output.`);
+          continue;
+        }
+        interaction = resModel;
+        modelUsed = model;
+        break;
+      } catch (err) {
+        lastError = err;
+        if (isInvalidApiKeyError(err)) {
+          throw err;
+        }
+      }
+    }
+
+    if (!interaction) {
+      throw lastError ?? new Error("Semua model Gemini mengalami error.");
+    }
 
     const outputText = interaction.output_text?.trim() || "";
     const sourcesMap = new Map<string, { url: string; title: string }>();
@@ -141,26 +226,47 @@ Berikan ringkasan dalam Bahasa Indonesia yang faktual, ringkas, dan tepat dalam 
       }
     }
 
-    res.status(200).json({
-      ok: true,
+    const payload = {
       location: locationName,
       checkedAt: new Date().toISOString(),
       summary: parseThreePoints(outputText),
       sources: Array.from(sourcesMap.values()),
+    };
+
+    aiNewsCache.set(cacheKey, {
+      expiresAt: Date.now() + 3 * 60 * 1000,
+      payload,
+    });
+
+    res.status(200).json({
+      ok: true,
+      ...payload,
+      modelUsed,
+      cached: false,
     });
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Terjadi kesalahan pada layanan AI.";
+    const status = (err as { status?: number })?.status;
     const isKeyError =
+      status === 403 ||
       message.includes("API_KEY_INVALID") ||
       message.includes("PERMISSION_DENIED") ||
       message.includes("403") ||
       message.includes("400");
+    const isQuotaError =
+      status === 429 ||
+      message.includes("429") ||
+      message.includes("RESOURCE_EXHAUSTED") ||
+      message.includes("too_many_requests") ||
+      message.toLowerCase().includes("quota");
 
-    res.status(isKeyError ? 403 : 500).json({
+    res.status(isKeyError ? 403 : isQuotaError ? 429 : 500).json({
       ok: false,
       error: isKeyError
         ? "Kunci API Gemini tidak valid atau tidak memiliki izin."
+        : isQuotaError
+        ? "Kuota sementara layanan AI / Google Search Grounding sedang penuh (429). Tunggu beberapa saat lalu klik Perbarui."
         : "Gagal mengambil ringkasan berita banjir terbaru dari AI.",
     });
   }

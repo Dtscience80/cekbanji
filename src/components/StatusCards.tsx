@@ -186,8 +186,8 @@ export default function StatusCards({
                 />
                 <span>
                   {isForcingInaRisk
-                    ? "Menghubungkan inaRISK..."
-                    : "Paksa Konek inaRISK"}
+                    ? "Menghubungkan Server..."
+                    : "Konek Server"}
                 </span>
               </button>
 

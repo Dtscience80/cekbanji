@@ -8,6 +8,12 @@ import { haversineKm } from "../utils/geo";
 
 export const QUICK_CHIPS: QuickChipPreset[] = [
   {
+    label: "Jl. Raya Puspiptek, Tangsel",
+    query: "Jl. Raya Puspiptek, Muncul, Tangerang Selatan",
+    lat: -6.355,
+    lon: 106.6727,
+  },
+  {
     label: "Jl. Dayeuhkolot, Bandung",
     query: "Jl. Dayeuhkolot, Bandung",
     lat: -6.9889,
@@ -34,10 +40,10 @@ export const QUICK_CHIPS: QuickChipPreset[] = [
 ];
 
 export const DEFAULT_LOCATION = {
-  name: "Jl. Dayeuhkolot, Kec. Dayeuhkolot, Kab. Bandung, Jawa Barat",
-  shortName: "Jl. Dayeuhkolot, Bandung",
-  lat: -6.9889,
-  lon: 107.6247,
+  name: "Jl. Raya Puspiptek, Muncul, Kec. Setu, Kota Tangerang Selatan, Banten",
+  shortName: "Jl. Raya Puspiptek, Muncul, Tangerang Selatan",
+  lat: -6.355,
+  lon: 106.6727,
 };
 
 interface DemoScenario {
@@ -56,6 +62,53 @@ const DEMO_SCENARIOS: Array<{
   centerLon: number;
   scenario: DemoScenario;
 }> = [
+  {
+    keyword: "puspiptek",
+    centerLat: -6.355,
+    centerLon: 106.6727,
+    scenario: {
+      inaRisk: {
+        level: "low",
+        label: "Risiko Rendah",
+        description:
+          "Koridor Jl. Raya Puspiptek – Muncul memiliki elevasi relatif baik dengan kerawanan banjir rendah, namun perlu mewaspadai genangan saluran drainase dan titik rendah sekitar aliran Kali Cisadane.",
+        rawValue: "0.22",
+      },
+      reports: [
+        {
+          id: "demo-psp-1",
+          lat: -6.3485,
+          lon: 106.6632,
+          createdAt: hoursAgoIso(1.2),
+          title: "Genangan Simpang Muncul – Taman Tekno",
+          text: "Genangan air hujan setinggi 20 cm di bahu jalan arah Viktor setelah hujan lebat. Lalu lintas masih dapat dilalui kendaraan roda empat.",
+          waterDepthCm: 20,
+          source: "Laporan Pengguna Jalan (Simulasi)",
+          severity: "low",
+        },
+        {
+          id: "demo-psp-2",
+          lat: -6.3392,
+          lon: 106.6805,
+          createdAt: hoursAgoIso(3.5),
+          title: "Kenaikan Debit Bantaran Sungai Cisadane",
+          text: "Tinggi muka air Sungai Cisadane di sekitar Serpong meningkat kategori waspada; warga bantaran diimbau memantau kondisi saluran.",
+          waterDepthCm: 45,
+          source: "BPBD Tangerang Selatan (Simulasi)",
+          severity: "medium",
+        },
+      ],
+      aiSummary: {
+        statusTerkini:
+          "Koridor Jl. Raya Puspiptek dan kawasan Muncul, Setu secara umum terpantau lancar; genangan ringan lokal 15–20 cm sempat terjadi di beberapa titik drainase saat hujan sore.",
+        sumberWaktu:
+          "Simulasi Info BPBD Kota Tangerang Selatan & Pantauan Lalu Lintas Tangsel (hari ini).",
+        saranMitigasi:
+          "Tetap waspada di cekungan menuju Simpang Muncul – Serpong dan cek tinggi muka air Sungai Cisadane sebelum melintasi jalur alternatif.",
+        rawText: "",
+      },
+    },
+  },
   {
     keyword: "dayeuhkolot",
     centerLat: -6.9889,

@@ -2,8 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import {
   AlertCircle,
+  ChevronDown,
+  ChevronUp,
+  Crosshair,
   Layers,
   Map as MapIcon,
+  MousePointerClick,
   RefreshCw,
   Satellite,
 } from "lucide-react";
@@ -23,6 +27,7 @@ interface FloodMapProps {
   reports: FloodReport[];
   selectedReportId: string | null;
   onSelectReport: (id: string) => void;
+  onPickMapPoint: (lat: number, lon: number) => void;
   showInaRiskLayer: boolean;
   onToggleInaRiskLayer: (next: boolean) => void;
   inaRiskOpacity: number;
@@ -79,6 +84,7 @@ export default function FloodMap({
   reports,
   selectedReportId,
   onSelectReport,
+  onPickMapPoint,
   showInaRiskLayer,
   onToggleInaRiskLayer,
   inaRiskOpacity,
@@ -95,15 +101,42 @@ export default function FloodMap({
   const [basemap, setBasemap] = useState<BasemapType>("osm");
   const [overlayStatus, setOverlayStatus] = useState<"idle" | "loading" | "error">("idle");
   const [legendExpanded, setLegendExpanded] = useState(true);
+  const [pickPointMode, setPickPointMode] = useState(false);
+  const [isLayerPanelOpen, setIsLayerPanelOpen] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 640 : true
+  );
 
   const showOverlayRef = useRef(showInaRiskLayer);
   const opacityRef = useRef(inaRiskOpacity);
+  const pickPointModeRef = useRef(pickPointMode);
+  const onPickMapPointRef = useRef(onPickMapPoint);
   const activeOverlayServiceRef = useRef<"layer_risiko_banjir" | "layer_bahaya_banjir">(
     "layer_risiko_banjir"
   );
   const overlayFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   showOverlayRef.current = showInaRiskLayer;
   opacityRef.current = inaRiskOpacity;
+  pickPointModeRef.current = pickPointMode;
+  onPickMapPointRef.current = onPickMapPoint;
+
+  const focusLocationUpper = (
+    map: L.Map,
+    lat: number,
+    lon: number,
+    rKm: RadiusKm
+  ) => {
+    const targetZoom = rKm === 2 ? 15 : rKm === 5 ? 14 : 13;
+    map.setView([lat, lon], targetZoom, { animate: false });
+    const mapHeight = map.getSize().y;
+    if (mapHeight > 220) {
+      // Posisikan titik lokasi di ~20-24% bagian atas peta agar area sekitar langsung terlihat tanpa seret ke bawah
+      const desiredPinY = Math.max(112, Math.round(mapHeight * 0.22));
+      const offsetY = Math.round(mapHeight / 2 - desiredPinY);
+      if (offsetY > 10) {
+        map.panBy([0, offsetY], { animate: true });
+      }
+    }
+  };
 
   const renderInaRiskOverlay = (map: L.Map) => {
     if (overlayFallbackTimerRef.current) {
@@ -209,7 +242,15 @@ export default function FloodMap({
       }
     };
 
+    const handleMapClick = (e: L.LeafletMouseEvent) => {
+      if (pickPointModeRef.current) {
+        setPickPointMode(false);
+        onPickMapPointRef.current(e.latlng.lat, e.latlng.lng);
+      }
+    };
+
     map.on("moveend", handleMoveEnd);
+    map.on("click", handleMapClick);
 
     const resizeObserver = new ResizeObserver(() => {
       map.invalidateSize();
@@ -222,6 +263,7 @@ export default function FloodMap({
       }
       resizeObserver.disconnect();
       map.off("moveend", handleMoveEnd);
+      map.off("click", handleMapClick);
       map.remove();
       mapRef.current = null;
       basemapLayerRef.current = null;
@@ -287,8 +329,7 @@ export default function FloodMap({
     const map = mapRef.current;
     if (!map) return;
 
-    const targetZoom = radiusKm === 2 ? 15 : radiusKm === 5 ? 14 : 13;
-    map.setView([location.lat, location.lon], targetZoom, { animate: true });
+    focusLocationUpper(map, location.lat, location.lon, radiusKm);
 
     if (mainMarkerRef.current) {
       map.removeLayer(mainMarkerRef.current);
@@ -343,7 +384,7 @@ export default function FloodMap({
       zIndexOffset: 500,
     })
       .addTo(map)
-      .bindPopup(popupHtml)
+      .bindPopup(popupHtml, { autoPan: false })
       .openPopup();
   }, [location, radiusKm, inaRisk]);
 
@@ -402,25 +443,51 @@ export default function FloodMap({
   }, [reports, selectedReportId, onSelectReport]);
 
   return (
-    <div className="relative w-full h-full min-h-[440px] bg-slate-200 overflow-hidden">
-      <div ref={containerRef} className="w-full h-full" />
+    <div className="relative w-full h-full min-h-[280px] sm:min-h-[340px] lg:min-h-[440px] bg-slate-200 overflow-hidden">
+      <div
+        ref={containerRef}
+        className={`w-full h-full ${pickPointMode ? "[&_.leaflet-grab]:cursor-crosshair" : ""}`}
+      />
 
-      {/* Top-left floating control: inaRISK Layer Toggle + Opacity + Basemap Switcher */}
-      <div className="absolute top-3 left-3 right-3 sm:right-auto z-[400] flex flex-col gap-2 max-w-sm pointer-events-none">
-        <div className="bg-white/95 backdrop-blur-sm border border-slate-200 rounded-xl shadow-sm p-3 pointer-events-auto">
-          <div className="flex items-center justify-between gap-3">
-            <label className="flex items-center gap-2.5 cursor-pointer select-none">
+      {/* Top-left floating control: inaRISK Layer Toggle + Opacity + Basemap + Quick Map Tools */}
+      <div className="absolute top-3 left-3 right-14 sm:right-auto z-[400] flex flex-col items-start gap-2 max-w-sm pointer-events-none">
+        {!isLayerPanelOpen ? (
+          <button
+            type="button"
+            onClick={() => setIsLayerPanelOpen(true)}
+            aria-label="Expand kontrol layer inaRISK dan peta"
+            title="Expand kontrol"
+            className="pointer-events-auto h-9 px-3 rounded-xl bg-white/95 backdrop-blur-sm border border-slate-200 shadow-sm hover:bg-slate-50 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+          >
+            <Layers className="w-3.5 h-3.5 text-sky-600" />
+            <span>Layer inaRISK &amp; Peta</span>
+            <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
+          </button>
+        ) : (
+        <div className="w-full sm:w-auto bg-white/95 backdrop-blur-sm border border-slate-200 rounded-xl shadow-sm p-3 pointer-events-auto">
+          <div className="flex items-center justify-between gap-2.5">
+            <label className="flex items-center gap-2 cursor-pointer select-none min-w-0">
               <input
                 type="checkbox"
                 checked={showInaRiskLayer}
                 onChange={(e) => onToggleInaRiskLayer(e.target.checked)}
-                className="w-4 h-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                className="w-4 h-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500 shrink-0"
               />
-              <span className="text-xs sm:text-sm font-semibold text-slate-800 flex items-center gap-1.5 whitespace-nowrap">
+              <span className="text-xs sm:text-sm font-semibold text-slate-800 flex items-center gap-1.5 truncate">
                 <Layers className="w-4 h-4 text-sky-600 shrink-0" />
-                <span>Tampilkan Peta Risiko inaRISK BNPB</span>
+                <span className="truncate">Tampilkan Peta Risiko inaRISK BNPB</span>
               </span>
             </label>
+            <button
+              type="button"
+              onClick={() => setIsLayerPanelOpen(false)}
+              aria-label="Minimize kontrol layer peta"
+              title="Minimize kontrol"
+              className="h-7 px-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 hover:text-slate-900 text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <ChevronUp className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Minimize</span>
+            </button>
           </div>
 
           {showInaRiskLayer && (
@@ -474,7 +541,7 @@ export default function FloodMap({
               <button
                 type="button"
                 onClick={() => setBasemap("osm")}
-                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
                   basemap === "osm"
                     ? "bg-white text-slate-900 shadow-xs"
                     : "text-slate-600 hover:text-slate-900"
@@ -486,7 +553,7 @@ export default function FloodMap({
               <button
                 type="button"
                 onClick={() => setBasemap("satellite")}
-                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
                   basemap === "satellite"
                     ? "bg-white text-slate-900 shadow-xs"
                     : "text-slate-600 hover:text-slate-900"
@@ -497,7 +564,42 @@ export default function FloodMap({
               </button>
             </div>
           </div>
+
+          {/* Map Quick Actions: Fokus Lokasi & Pilih Titik di Peta */}
+          <div className="mt-2.5 pt-2.5 border-t border-slate-100 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (mapRef.current) {
+                  focusLocationUpper(
+                    mapRef.current,
+                    location.lat,
+                    location.lon,
+                    radiusKm
+                  );
+                }
+              }}
+              className="flex-1 h-8 px-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <Crosshair className="w-3.5 h-3.5 text-sky-600" />
+              <span>Fokus Lokasi</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setPickPointMode((v) => !v)}
+              className={`flex-1 h-8 px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                pickPointMode
+                  ? "bg-sky-600 border-sky-600 text-white"
+                  : "border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700"
+              }`}
+            >
+              <MousePointerClick className="w-3.5 h-3.5" />
+              <span>{pickPointMode ? "Klik Peta..." : "Pilih Titik Peta"}</span>
+            </button>
+          </div>
         </div>
+        )}
       </div>
 
       {/* Bottom-left floating Legend */}

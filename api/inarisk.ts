@@ -117,7 +117,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       unavailable: true,
       reason: "timeout",
       message:
-        "Server inaRISK BNPB lambat merespons dari server cloud. Coba klik Paksa Konek inaRISK untuk koneksi langsung dari browser Anda.",
+        "Server inaRISK BNPB lambat merespons dari server cloud. Coba klik Konek Server untuk koneksi langsung dari browser Anda.",
     });
   }
 }

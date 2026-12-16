@@ -74,7 +74,7 @@ export default function HelpChatbot({ context }: HelpChatbotProps) {
           history: historyForServer,
           context,
         }),
-        signal: AbortSignal.timeout(20000),
+        signal: AbortSignal.timeout(26000),
       });
 
       const json = (await res.json()) as {
