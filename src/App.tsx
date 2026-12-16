@@ -132,6 +132,7 @@ export default function App() {
           const json = (await res.json()) as {
             ok: boolean;
             value?: string | number | null;
+            serviceName?: string;
             unavailable?: boolean;
             message?: string;
             cached?: boolean;
@@ -151,7 +152,11 @@ export default function App() {
           }
 
           const interpreted = interpretInaRiskValue(json.value);
-          return { ...interpreted, cached: json.cached };
+          return {
+            ...interpreted,
+            serviceName: json.serviceName,
+            cached: json.cached,
+          };
         } catch {
           return {
             level: "unavailable",
@@ -412,16 +417,23 @@ export default function App() {
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
       {/* Compact Header */}
-      <header className="h-14 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4 shrink-0 z-30">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="w-8 h-8 rounded-lg bg-sky-600 text-white flex items-center justify-center shrink-0">
+      <header className="h-14 bg-white border-b border-slate-200 px-3 sm:px-6 flex items-center justify-between gap-3 sm:gap-4 shrink-0 z-30">
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+          <img
+            src="/assets/aistudio/Logo_BRIN_9a044316.png"
+            alt="Logo BRIN - Badan Riset dan Inovasi Nasional"
+            referrerPolicy="no-referrer"
+            className="h-6 sm:h-8 w-auto object-contain shrink-0"
+          />
+          <span className="h-6 w-px bg-slate-200 shrink-0" aria-hidden="true" />
+          <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-sky-600 text-white flex items-center justify-center shrink-0">
             <Waves className="w-4 h-4" />
           </div>
           <div className="flex items-baseline gap-2.5 min-w-0">
-            <span className="text-base sm:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
+            <span className="text-sm sm:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
               CekBanjir ID
             </span>
-            <span className="hidden md:inline text-xs text-slate-500 truncate">
+            <span className="hidden lg:inline text-xs text-slate-500 truncate">
               Pantau Kerawanan Historis &amp; Genangan Real-Time Indonesia
             </span>
           </div>

@@ -92,8 +92,87 @@ export default function FloodMap({
 
   const showOverlayRef = useRef(showInaRiskLayer);
   const opacityRef = useRef(inaRiskOpacity);
+  const activeOverlayServiceRef = useRef<"layer_risiko_banjir" | "layer_bahaya_banjir">(
+    "layer_risiko_banjir"
+  );
+  const overlayFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   showOverlayRef.current = showInaRiskLayer;
   opacityRef.current = inaRiskOpacity;
+
+  const renderInaRiskOverlay = (map: L.Map) => {
+    if (overlayFallbackTimerRef.current) {
+      clearTimeout(overlayFallbackTimerRef.current);
+      overlayFallbackTimerRef.current = null;
+    }
+
+    if (!showOverlayRef.current) {
+      if (inaRiskOverlayRef.current) {
+        map.removeLayer(inaRiskOverlayRef.current);
+        inaRiskOverlayRef.current = null;
+      }
+      setOverlayStatus("idle");
+      return;
+    }
+
+    const bounds = map.getBounds();
+    const size = map.getSize();
+    if (size.x < 10 || size.y < 10) return;
+
+    const xmin = bounds.getWest().toFixed(6);
+    const ymin = bounds.getSouth().toFixed(6);
+    const xmax = bounds.getEast().toFixed(6);
+    const ymax = bounds.getNorth().toFixed(6);
+
+    const mountOverlayForService = (
+      serviceName: "layer_risiko_banjir" | "layer_bahaya_banjir"
+    ) => {
+      if (!mapRef.current || !showOverlayRef.current) return;
+      const imageUrl = `https://gis.bnpb.go.id/server/rest/services/inarisk/${serviceName}/ImageServer/exportImage?bbox=${xmin},${ymin},${xmax},${ymax}&bboxSR=4326&imageSR=4326&size=${size.x},${size.y}&format=png32&transparent=true&f=image`;
+
+      setOverlayStatus("loading");
+      let settled = false;
+
+      const nextOverlay = L.imageOverlay(imageUrl, bounds, {
+        opacity: opacityRef.current,
+        interactive: false,
+      });
+
+      const triggerFallback = () => {
+        if (settled) return;
+        settled = true;
+        if (serviceName === "layer_risiko_banjir") {
+          activeOverlayServiceRef.current = "layer_bahaya_banjir";
+          mountOverlayForService("layer_bahaya_banjir");
+        } else {
+          setOverlayStatus("error");
+        }
+      };
+
+      nextOverlay.on("load", () => {
+        if (settled) return;
+        settled = true;
+        if (overlayFallbackTimerRef.current) {
+          clearTimeout(overlayFallbackTimerRef.current);
+          overlayFallbackTimerRef.current = null;
+        }
+        setOverlayStatus("idle");
+      });
+
+      nextOverlay.on("error", triggerFallback);
+
+      if (serviceName === "layer_risiko_banjir") {
+        overlayFallbackTimerRef.current = setTimeout(triggerFallback, 3000);
+      }
+
+      nextOverlay.addTo(map);
+      if (inaRiskOverlayRef.current) {
+        map.removeLayer(inaRiskOverlayRef.current);
+      }
+      inaRiskOverlayRef.current = nextOverlay;
+    };
+
+    mountOverlayForService(activeOverlayServiceRef.current);
+  };
 
   // Initialize Leaflet Map once
   useEffect(() => {
@@ -118,53 +197,13 @@ export default function FloodMap({
     basemapLayerRef.current = osmLayer;
     mapRef.current = map;
 
-    const updateInaRiskOverlay = () => {
-      if (!mapRef.current) return;
-
-      if (!showOverlayRef.current) {
-        if (inaRiskOverlayRef.current) {
-          mapRef.current.removeLayer(inaRiskOverlayRef.current);
-          inaRiskOverlayRef.current = null;
-        }
-        setOverlayStatus("idle");
-        return;
+    const handleMoveEnd = () => {
+      if (mapRef.current) {
+        renderInaRiskOverlay(mapRef.current);
       }
-
-      const bounds = mapRef.current.getBounds();
-      const size = mapRef.current.getSize();
-      if (size.x < 10 || size.y < 10) return;
-
-      const xmin = bounds.getWest().toFixed(6);
-      const ymin = bounds.getSouth().toFixed(6);
-      const xmax = bounds.getEast().toFixed(6);
-      const ymax = bounds.getNorth().toFixed(6);
-
-      const imageUrl = `https://gis.bnpb.go.id/server/rest/services/inarisk/layer_risiko_banjir/ImageServer/exportImage?bbox=${xmin},${ymin},${xmax},${ymax}&bboxSR=4326&imageSR=4326&size=${size.x},${size.y}&format=png32&transparent=true&f=image`;
-
-      setOverlayStatus("loading");
-
-      const nextOverlay = L.imageOverlay(imageUrl, bounds, {
-        opacity: opacityRef.current,
-        interactive: false,
-      });
-
-      nextOverlay.on("load", () => {
-        setOverlayStatus("idle");
-      });
-
-      nextOverlay.on("error", () => {
-        setOverlayStatus("error");
-      });
-
-      nextOverlay.addTo(mapRef.current);
-
-      if (inaRiskOverlayRef.current) {
-        mapRef.current.removeLayer(inaRiskOverlayRef.current);
-      }
-      inaRiskOverlayRef.current = nextOverlay;
     };
 
-    map.on("moveend", updateInaRiskOverlay);
+    map.on("moveend", handleMoveEnd);
 
     const resizeObserver = new ResizeObserver(() => {
       map.invalidateSize();
@@ -172,8 +211,11 @@ export default function FloodMap({
     resizeObserver.observe(containerRef.current);
 
     return () => {
+      if (overlayFallbackTimerRef.current) {
+        clearTimeout(overlayFallbackTimerRef.current);
+      }
       resizeObserver.disconnect();
-      map.off("moveend", updateInaRiskOverlay);
+      map.off("moveend", handleMoveEnd);
       map.remove();
       mapRef.current = null;
       basemapLayerRef.current = null;
@@ -215,6 +257,10 @@ export default function FloodMap({
     if (!map) return;
 
     if (!showInaRiskLayer) {
+      if (overlayFallbackTimerRef.current) {
+        clearTimeout(overlayFallbackTimerRef.current);
+        overlayFallbackTimerRef.current = null;
+      }
       if (inaRiskOverlayRef.current) {
         map.removeLayer(inaRiskOverlayRef.current);
         inaRiskOverlayRef.current = null;
@@ -226,26 +272,7 @@ export default function FloodMap({
     if (inaRiskOverlayRef.current) {
       inaRiskOverlayRef.current.setOpacity(inaRiskOpacity);
     } else {
-      // Trigger overlay creation immediately
-      const bounds = map.getBounds();
-      const size = map.getSize();
-      if (size.x >= 10 && size.y >= 10) {
-        const xmin = bounds.getWest().toFixed(6);
-        const ymin = bounds.getSouth().toFixed(6);
-        const xmax = bounds.getEast().toFixed(6);
-        const ymax = bounds.getNorth().toFixed(6);
-        const imageUrl = `https://gis.bnpb.go.id/server/rest/services/inarisk/layer_risiko_banjir/ImageServer/exportImage?bbox=${xmin},${ymin},${xmax},${ymax}&bboxSR=4326&imageSR=4326&size=${size.x},${size.y}&format=png32&transparent=true&f=image`;
-
-        setOverlayStatus("loading");
-        const overlay = L.imageOverlay(imageUrl, bounds, {
-          opacity: inaRiskOpacity,
-          interactive: false,
-        });
-        overlay.on("load", () => setOverlayStatus("idle"));
-        overlay.on("error", () => setOverlayStatus("error"));
-        overlay.addTo(map);
-        inaRiskOverlayRef.current = overlay;
-      }
+      renderInaRiskOverlay(map);
     }
   }, [showInaRiskLayer, inaRiskOpacity]);
 

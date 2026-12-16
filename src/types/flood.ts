@@ -34,6 +34,7 @@ export interface InaRiskResult {
   label: string;
   description: string;
   rawValue: string | number | null;
+  serviceName?: string;
   unavailable?: boolean;
   errorMessage?: string;
   cached?: boolean;

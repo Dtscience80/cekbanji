@@ -146,6 +146,12 @@ export default function StatusCards({
                 <span className="font-mono tabular-nums font-semibold text-slate-800">
                   {String(inaRisk?.rawValue ?? "NoData")}
                 </span>
+                {inaRisk?.serviceName && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono">{inaRisk.serviceName}</span>
+                  </>
+                )}
                 {inaRisk?.cached && (
                   <>
                     <span aria-hidden="true">·</span>

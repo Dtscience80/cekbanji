@@ -16,8 +16,12 @@ interface CacheEntry<T> {
   expiresAt: number;
 }
 
-const inariskCache = new Map<string, CacheEntry<{ value: string | number | null }>>();
+const inariskCache = new Map<
+  string,
+  CacheEntry<{ value: string | number | null; serviceName: string }>
+>();
 let petabencanaCache: CacheEntry<unknown> | null = null;
+let risikoLayerCooldownUntil = 0;
 
 function getGeminiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -87,7 +91,7 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: "64kb" }));
 
-  // Proxy inaRISK BNPB Identify API with 8s timeout and 24-hour grid caching (~110m)
+  // Proxy inaRISK BNPB Identify API with fast fallback & 24-hour grid caching (~110m)
   app.get("/api/inarisk", async (req, res) => {
     const lat = Number(req.query.lat);
     const lon = Number(req.query.lon);
@@ -101,7 +105,12 @@ async function startServer() {
     const now = Date.now();
     const cached = inariskCache.get(cacheKey);
     if (cached && cached.expiresAt > now) {
-      res.json({ ok: true, value: cached.data.value, cached: true });
+      res.json({
+        ok: true,
+        value: cached.data.value,
+        serviceName: cached.data.serviceName,
+        cached: true,
+      });
       return;
     }
 
@@ -111,69 +120,92 @@ async function startServer() {
       spatialReference: { wkid: 4326 },
     });
 
-    const targetUrl = new URL(
-      "https://gis.bnpb.go.id/server/rest/services/inarisk/layer_risiko_banjir/ImageServer/identify"
-    );
-    targetUrl.searchParams.set("geometry", geometry);
-    targetUrl.searchParams.set("geometryType", "esriGeometryPoint");
-    targetUrl.searchParams.set("returnGeometry", "false");
-    targetUrl.searchParams.set("f", "json");
+    const queryInaRiskService = async (
+      serviceName: string,
+      timeoutMs: number
+    ): Promise<{ ok: true; value: string | number | null } | { ok: false; reason: string }> => {
+      const targetUrl = new URL(
+        `https://gis.bnpb.go.id/server/rest/services/inarisk/${serviceName}/ImageServer/identify`
+      );
+      targetUrl.searchParams.set("geometry", geometry);
+      targetUrl.searchParams.set("geometryType", "esriGeometryPoint");
+      targetUrl.searchParams.set("returnGeometry", "false");
+      targetUrl.searchParams.set("returnCatalogItems", "false");
+      targetUrl.searchParams.set("f", "json");
 
-    try {
-      const response = await fetch(targetUrl.toString(), {
-        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-        headers: {
-          Accept: "application/json",
-        },
-      });
+      try {
+        const response = await fetch(targetUrl.toString(), {
+          signal: AbortSignal.timeout(timeoutMs),
+          headers: {
+            Accept: "application/json",
+            "User-Agent": "Mozilla/5.0 (compatible; CekBanjirID/1.0)",
+          },
+        });
+        if (!response.ok) {
+          return { ok: false, reason: `http_${response.status}` };
+        }
+        const data = (await response.json()) as {
+          value?: string | number;
+          error?: { message?: string };
+        };
+        if (data.error) {
+          return { ok: false, reason: "arcgis_error" };
+        }
+        return { ok: true, value: data.value ?? null };
+      } catch (err) {
+        const isTimeout =
+          err instanceof Error &&
+          (err.name === "TimeoutError" || err.name === "AbortError");
+        return { ok: false, reason: isTimeout ? "timeout" : "network" };
+      }
+    };
 
-      if (!response.ok) {
+    const servicesToTry: Array<{ name: string; timeoutMs: number }> =
+      now < risikoLayerCooldownUntil
+        ? [
+            { name: "layer_bahaya_banjir", timeoutMs: 5000 },
+            { name: "INDEKS_BAHAYA_BANJIR", timeoutMs: 5000 },
+          ]
+        : [
+            { name: "layer_risiko_banjir", timeoutMs: 2800 },
+            { name: "layer_bahaya_banjir", timeoutMs: 5000 },
+            { name: "INDEKS_BAHAYA_BANJIR", timeoutMs: 5000 },
+          ];
+
+    let lastReason = "network";
+
+    for (const svc of servicesToTry) {
+      const result = await queryInaRiskService(svc.name, svc.timeoutMs);
+      if (result.ok) {
+        inariskCache.set(cacheKey, {
+          data: { value: result.value, serviceName: svc.name },
+          expiresAt: now + 24 * 60 * 60 * 1000,
+        });
         res.json({
-          ok: false,
-          unavailable: true,
-          reason: `http_${response.status}`,
-          message:
-            "Server inaRISK BNPB sedang membatasi akses atau mengalami gangguan sementara.",
+          ok: true,
+          value: result.value,
+          serviceName: svc.name,
+          cached: false,
         });
         return;
       }
 
-      const data = (await response.json()) as {
-        value?: string | number;
-        error?: { message?: string };
-      };
-
-      if (data.error) {
-        res.json({
-          ok: false,
-          unavailable: true,
-          reason: "arcgis_error",
-          message:
-            data.error.message || "Data raster inaRISK tidak merespons untuk titik ini.",
-        });
-        return;
+      lastReason = result.reason;
+      if (svc.name === "layer_risiko_banjir") {
+        // Lewati sementara layer_risiko_banjir selama 10 menit jika sedang macet
+        risikoLayerCooldownUntil = Date.now() + 10 * 60 * 1000;
       }
-
-      const value = data.value ?? null;
-      inariskCache.set(cacheKey, {
-        data: { value },
-        expiresAt: now + 24 * 60 * 60 * 1000,
-      });
-
-      res.json({ ok: true, value, cached: false });
-    } catch (err) {
-      const isTimeout =
-        err instanceof Error &&
-        (err.name === "TimeoutError" || err.name === "AbortError");
-      res.json({
-        ok: false,
-        unavailable: true,
-        reason: isTimeout ? "timeout" : "network",
-        message: isTimeout
-          ? "Permintaan ke server inaRISK BNPB melebihi batas waktu 8 detik."
-          : "Gagal terhubung ke server inaRISK BNPB (pembatasan akses/jaringan).",
-      });
     }
+
+    res.json({
+      ok: false,
+      unavailable: true,
+      reason: lastReason,
+      message:
+        lastReason === "timeout"
+          ? "Server inaRISK BNPB melebihi batas waktu tunggu. Gunakan Layer Overlay Visual inaRISK pada peta atau Cek Berita AI."
+          : "Gagal terhubung ke server inaRISK BNPB (pembatasan akses/jaringan).",
+    });
   });
 
   // Proxy PetaBencana.id real-time reports (last 72h = 259200s) with 8s timeout & 60s cache
