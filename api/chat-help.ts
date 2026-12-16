@@ -21,17 +21,13 @@ interface ApiResponse {
 }
 
 const MODEL_TIMEOUT_MS: Record<string, number> = {
-  "gemini-3.5-flash-lite": 7500,
-  "gemini-4-hydrogen": 7500,
-  "gemini-3.8-flash": 4500,
-  "gemini-3.6-flash": 4500,
+  "gemini-3.5-flash-lite": 8000,
+  "gemini-3.1-flash-lite": 8000,
 };
 
 const CHAT_MODEL_CHAIN = [
   "gemini-3.5-flash-lite",
-  "gemini-4-hydrogen",
-  "gemini-3.8-flash",
-  "gemini-3.6-flash",
+  "gemini-3.1-flash-lite",
 ] as const;
 
 function isInvalidApiKeyError(err: unknown): boolean {
@@ -159,9 +155,6 @@ Aturan menjawab:
             model,
             input: turnSteps,
             system_instruction: systemInstruction,
-            ...(model === "gemini-4-hydrogen"
-              ? { generation_config: { thinking_level: "low" } }
-              : {}),
             store: false,
           },
           { maxRetries: 0, timeout: timeoutMs }

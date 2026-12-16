@@ -97,24 +97,18 @@ function parseThreePoints(text: string): ParsedAiSummary {
 }
 
 const MODEL_TIMEOUT_MS: Record<string, number> = {
-  "gemini-4-hydrogen": 8500,
-  "gemini-3.5-flash-lite": 7500,
-  "gemini-3.8-flash": 4500,
-  "gemini-3.6-flash": 4500,
+  "gemini-3.5-flash-lite": 8000,
+  "gemini-3.1-flash-lite": 8000,
 };
 
 const NEWS_MODEL_CHAIN = [
-  "gemini-4-hydrogen",
   "gemini-3.5-flash-lite",
-  "gemini-3.8-flash",
-  "gemini-3.6-flash",
+  "gemini-3.1-flash-lite",
 ] as const;
 
 const CHAT_MODEL_CHAIN = [
   "gemini-3.5-flash-lite",
-  "gemini-4-hydrogen",
-  "gemini-3.8-flash",
-  "gemini-3.6-flash",
+  "gemini-3.1-flash-lite",
 ] as const;
 
 function isInvalidApiKeyError(err: unknown): boolean {
@@ -145,7 +139,6 @@ async function runModelFallback<T extends { output_text?: string }>(
       return { result, modelUsed: model };
     } catch (err) {
       lastError = err;
-      console.warn(`Fallback dari model ${model}:`, err instanceof Error ? err.message : err);
       if (isInvalidApiKeyError(err)) {
         throw err;
       }
@@ -154,6 +147,105 @@ async function runModelFallback<T extends { output_text?: string }>(
   }
 
   throw lastError ?? new Error("Semua model Gemini mengalami error.");
+}
+
+interface RssNewsItem {
+  title: string;
+  url: string;
+  pubDate: string;
+  source: string;
+}
+
+function decodeXmlEntities(str: string): string {
+  return str
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function buildNewsSearchQueries(locationName: string): string[] {
+  const parts = locationName
+    .split(",")
+    .map((p) =>
+      p
+        .replace(
+          /^(Jl\.|Jalan|Kec\.|Kecamatan|Kel\.|Kelurahan|Kota|Kab\.|Kabupaten)\s+/i,
+          ""
+        )
+        .trim()
+    )
+    .filter(Boolean);
+
+  const queries: string[] = [];
+  if (parts.length >= 2) {
+    const areaPart = parts.slice(-3, -1).join(" ") || parts.slice(0, 2).join(" ");
+    if (areaPart) queries.push(`banjir ${areaPart}`);
+  }
+  const primaryRegion = parts.length >= 2 ? parts[parts.length - 2] : parts[0];
+  if (primaryRegion) {
+    queries.push(`banjir ${primaryRegion}`);
+  }
+  if (parts[0] && parts[0] !== primaryRegion) {
+    queries.push(`banjir ${parts[0]}`);
+  }
+  return Array.from(new Set(queries)).slice(0, 2);
+}
+
+async function fetchGoogleNewsRss(query: string): Promise<RssNewsItem[]> {
+  const rssUrl = new URL("https://news.google.com/rss/search");
+  rssUrl.searchParams.set("q", query);
+  rssUrl.searchParams.set("hl", "id");
+  rssUrl.searchParams.set("gl", "ID");
+  rssUrl.searchParams.set("ceid", "ID:id");
+
+  const response = await fetch(rssUrl.toString(), {
+    signal: AbortSignal.timeout(4500),
+    headers: {
+      Accept: "application/rss+xml, application/xml, text/xml",
+      "User-Agent": "Mozilla/5.0 (compatible; CekBanjirID/1.0)",
+    },
+  });
+  if (!response.ok) return [];
+  const xml = await response.text();
+
+  const items: RssNewsItem[] = [];
+  const itemMatches = xml.matchAll(/<item>([\s\S]*?)<\/item>/gi);
+  for (const m of itemMatches) {
+    const block = m[1];
+    const titleMatch = block.match(/<title>([\s\S]*?)<\/title>/i);
+    const linkMatch = block.match(/<link>([\s\S]*?)<\/link>/i);
+    const dateMatch = block.match(/<pubDate>([\s\S]*?)<\/pubDate>/i);
+    const sourceMatch = block.match(/<source[^>]*>([\s\S]*?)<\/source>/i);
+
+    const title = titleMatch ? decodeXmlEntities(titleMatch[1]) : "";
+    const url = linkMatch ? decodeXmlEntities(linkMatch[1]) : "";
+    const pubDate = dateMatch ? decodeXmlEntities(dateMatch[1]) : "";
+    const source = sourceMatch ? decodeXmlEntities(sourceMatch[1]) : "Google Berita";
+
+    if (title && url && isSafeHttpUrl(url)) {
+      items.push({ title, url, pubDate, source });
+    }
+    if (items.length >= 5) break;
+  }
+  return items;
+}
+
+async function fetchIndonesianFloodNewsRss(locationName: string): Promise<RssNewsItem[]> {
+  const queries = buildNewsSearchQueries(locationName);
+  for (const q of queries) {
+    try {
+      const items = await fetchGoogleNewsRss(q);
+      if (items.length > 0) return items;
+    } catch {
+      // Coba query wilayah yang lebih luas
+    }
+  }
+  return [];
 }
 
 async function startServer() {
@@ -461,45 +553,99 @@ Berikan ringkasan dalam Bahasa Indonesia yang faktual, ringkas, dan tepat dalam 
 3. Saran Rute & Mitigasi: (berikan saran praktis untuk warga/pengendara di area tersebut)`;
 
     try {
-      const { result: interaction, modelUsed } = await runModelFallback(
-        NEWS_MODEL_CHAIN,
-        (model, timeoutMs) =>
-          ai.interactions.create(
-            {
-              model,
-              input: prompt,
-              system_instruction:
-                "Anda adalah asisten informasi kebencanaan banjir Indonesia yang akurat dan ringkas. Selalu gunakan pencarian web untuk memeriksa berita terbaru hari ini. Jangan mengarang peristiwa banjir jika tidak ditemukan di berita terbaru; nyatakan dengan jelas jika tidak ada laporan banjir terbaru hari ini.",
-              ...(model === "gemini-4-hydrogen"
-                ? { generation_config: { thinking_level: "low" } }
-                : {}),
-              tools: [{ type: "google_search" }],
-              store: false,
-            },
-            { maxRetries: 0, timeout: timeoutMs }
-          )
-      );
-
-      const outputText = interaction.output_text?.trim() || "";
+      let outputText = "";
+      let modelUsed: string = NEWS_MODEL_CHAIN[0];
       const sourcesMap = new Map<string, { url: string; title: string }>();
 
-      for (const step of interaction.steps ?? []) {
-        if (step.type === "model_output") {
-          for (const block of step.content ?? []) {
-            if (block.type === "text") {
-              for (const ann of block.annotations ?? []) {
-                if (ann.type === "url_citation" && ann.url && isSafeHttpUrl(ann.url)) {
-                  if (!sourcesMap.has(ann.url)) {
-                    sourcesMap.set(ann.url, {
-                      url: ann.url,
-                      title: ann.title?.trim() || new URL(ann.url).hostname,
-                    });
+      try {
+        const grounded = await runModelFallback(
+          NEWS_MODEL_CHAIN,
+          (model, timeoutMs) =>
+            ai.interactions.create(
+              {
+                model,
+                input: prompt,
+                system_instruction:
+                  "Anda adalah asisten informasi kebencanaan banjir Indonesia yang akurat dan ringkas. Selalu gunakan pencarian web untuk memeriksa berita terbaru hari ini. Jangan mengarang peristiwa banjir jika tidak ditemukan di berita terbaru; nyatakan dengan jelas jika tidak ada laporan banjir terbaru hari ini.",
+                tools: [{ type: "google_search" }],
+                store: false,
+              },
+              { maxRetries: 0, timeout: timeoutMs }
+            )
+        );
+        modelUsed = grounded.modelUsed;
+        outputText = grounded.result.output_text?.trim() || "";
+
+        for (const step of grounded.result.steps ?? []) {
+          if (step.type === "model_output") {
+            for (const block of step.content ?? []) {
+              if (block.type === "text") {
+                for (const ann of block.annotations ?? []) {
+                  if (ann.type === "url_citation" && ann.url && isSafeHttpUrl(ann.url)) {
+                    if (!sourcesMap.has(ann.url)) {
+                      sourcesMap.set(ann.url, {
+                        url: ann.url,
+                        title: ann.title?.trim() || new URL(ann.url).hostname,
+                      });
+                    }
                   }
                 }
               }
             }
           }
         }
+      } catch (searchErr) {
+        if (isInvalidApiKeyError(searchErr)) {
+          throw searchErr;
+        }
+        // Fallback ke Google News Indonesia RSS langsung + rangkuman Gemini Flash Lite
+        const rssItems = await fetchIndonesianFloodNewsRss(locationName);
+        for (const item of rssItems) {
+          if (!sourcesMap.has(item.url)) {
+            sourcesMap.set(item.url, {
+              url: item.url,
+              title: `${item.title} (${item.source})`,
+            });
+          }
+        }
+
+        const rssContext =
+          rssItems.length > 0
+            ? rssItems
+                .map(
+                  (it, idx) =>
+                    `${idx + 1}. "${it.title}" — ${it.source} (${it.pubDate || "Terbaru"})`
+                )
+                .join("\n")
+            : "Tidak ditemukan berita banjir terbaru di indeks Google Berita Indonesia untuk wilayah tersebut.";
+
+        const synthesisPrompt = `Tanggal hari ini: ${todayStr}
+Wilayah yang dicek: "${locationName}"${coordInfo}
+
+Hasil indeks berita terkini (Google Berita Indonesia):
+${rssContext}
+
+Berdasarkan hasil berita di atas, rangkum dalam Bahasa Indonesia yang faktual dan ringkas menjadi TEPAT 3 poin bernomor berikut (jangan mengarang kejadian di luar sumber di atas):
+1. Status Terkini: (ringkas apakah berita di atas melaporkan banjir/genangan terbaru di sekitar ${locationName} atau hanya informasi kewaspadaan/normal)
+2. Sumber & Waktu: (sebutkan sumber media/instansi dan tanggal terbit dari berita di atas)
+3. Saran Rute & Mitigasi: (berikan saran praktis untuk warga dan pengendara di wilayah ${locationName})`;
+
+        const synthesized = await runModelFallback(
+          NEWS_MODEL_CHAIN,
+          (model, timeoutMs) =>
+            ai.interactions.create(
+              {
+                model,
+                input: synthesisPrompt,
+                system_instruction:
+                  "Anda adalah asisten informasi kebencanaan banjir Indonesia yang faktual, ringkas, dan hanya menyimpulkan berdasarkan data berita yang diberikan.",
+                store: false,
+              },
+              { maxRetries: 0, timeout: timeoutMs }
+            )
+        );
+        modelUsed = synthesized.modelUsed;
+        outputText = synthesized.result.output_text?.trim() || "";
       }
 
       const parsed = parseThreePoints(outputText);
@@ -522,7 +668,6 @@ Berikan ringkasan dalam Bahasa Indonesia yang faktual, ringkas, dan tepat dalam 
         cached: false,
       });
     } catch (err) {
-      console.error("Gemini API error:", err);
       const message =
         err instanceof Error ? err.message : "Terjadi kesalahan pada layanan AI.";
       const status = (err as { status?: number })?.status;
@@ -657,9 +802,6 @@ Aturan menjawab:
               model,
               input: turnSteps,
               system_instruction: systemInstruction,
-              ...(model === "gemini-4-hydrogen"
-                ? { generation_config: { thinking_level: "low" } }
-                : {}),
               store: false,
             },
             { maxRetries: 0, timeout: timeoutMs }
@@ -677,7 +819,6 @@ Aturan menjawab:
 
       res.json({ ok: true, reply, modelUsed });
     } catch (err) {
-      console.error("Gemini chat-help error:", err);
       const message =
         err instanceof Error ? err.message : "Terjadi kesalahan pada layanan AI.";
       const status = (err as { status?: number })?.status;
