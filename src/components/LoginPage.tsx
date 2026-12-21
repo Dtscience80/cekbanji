@@ -59,13 +59,26 @@ export default function LoginPage({ mode, onAuthenticated }: LoginPageProps) {
         body: JSON.stringify({ username: trimmedUser, password }),
       });
 
-      const json = (await res.json()) as {
-        ok: boolean;
+      const rawText = await res.text();
+      let json: {
+        ok?: boolean;
         token?: string;
         username?: string;
         needsSetup?: boolean;
         error?: string;
-      };
+      } | null = null;
+      try {
+        json = rawText ? JSON.parse(rawText) : null;
+      } catch {
+        json = null;
+      }
+
+      if (!json) {
+        setError(
+          `Endpoint autentikasi tidak merespons dengan benar (HTTP ${res.status}). Pastikan file API dan Environment Variables (APP_ADMIN_USERNAME & APP_ADMIN_PASSWORD) sudah di-deploy di server.`
+        );
+        return;
+      }
 
       if (!res.ok || !json.ok || !json.token || !json.username) {
         if (json.needsSetup) {

@@ -1,4 +1,7 @@
+import { requireAuth, type AuthHeaders } from "./_lib/auth";
+
 interface ApiRequest {
+  headers?: AuthHeaders;
   query: Record<string, string | string[] | undefined>;
 }
 
@@ -24,6 +27,7 @@ function readParam(val: string | string[] | undefined): string {
 }
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
+  if (!requireAuth(req, res)) return;
   const lat = Number(readParam(req.query.lat));
   const lon = Number(readParam(req.query.lon));
 

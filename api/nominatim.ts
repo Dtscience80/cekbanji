@@ -1,4 +1,7 @@
+import { requireAuth, type AuthHeaders } from "./_lib/auth";
+
 interface ApiRequest {
+  headers?: AuthHeaders;
   query: Record<string, string | string[] | undefined>;
 }
 
@@ -8,6 +11,7 @@ interface ApiResponse {
 }
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
+  if (!requireAuth(req, res)) return;
   const rawQ = Array.isArray(req.query.q) ? req.query.q[0] : req.query.q;
   const q = typeof rawQ === "string" ? rawQ.trim() : "";
 

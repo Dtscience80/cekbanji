@@ -1,4 +1,7 @@
+import { requireAuth, type AuthHeaders } from "./_lib/auth";
+
 interface ApiRequest {
+  headers?: AuthHeaders;
   query: Record<string, string | string[] | undefined>;
 }
 
@@ -8,7 +11,8 @@ interface ApiResponse {
   setHeader: (name: string, value: string) => void;
 }
 
-export default async function handler(_req: ApiRequest, res: ApiResponse) {
+export default async function handler(req: ApiRequest, res: ApiResponse) {
+  if (!requireAuth(req, res)) return;
   try {
     const response = await fetch(
       "https://data.petabencana.id/reports?timeperiod=259200",

@@ -1,4 +1,7 @@
+import { requireAuth, type AuthHeaders } from "./_lib/auth";
+
 interface ApiRequest {
+  headers?: AuthHeaders;
   query: Record<string, string | string[] | undefined>;
 }
 
@@ -14,6 +17,7 @@ const inariskCache = new Map<
 >();
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
+  if (!requireAuth(req, res)) return;
   const lat = Number(Array.isArray(req.query.lat) ? req.query.lat[0] : req.query.lat);
   const lon = Number(Array.isArray(req.query.lon) ? req.query.lon[0] : req.query.lon);
   const forceParam = Array.isArray(req.query.force)

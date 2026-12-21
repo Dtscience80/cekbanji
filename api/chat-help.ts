@@ -1,7 +1,9 @@
 import { GoogleGenAI } from "@google/genai";
+import { requireAuth, type AuthHeaders } from "./_lib/auth";
 
 interface ApiRequest {
   method?: string;
+  headers?: AuthHeaders;
   body?: {
     message?: unknown;
     history?: unknown;
@@ -47,6 +49,7 @@ function isInvalidApiKeyError(err: unknown): boolean {
 }
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
+  if (!requireAuth(req, res)) return;
   if (req.method !== "POST") {
     res.status(405).json({ ok: false, error: "Method not allowed" });
     return;

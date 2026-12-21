@@ -1,4 +1,7 @@
+import { requireAuth, type AuthHeaders } from "./_lib/auth";
+
 interface ApiRequest {
+  headers?: AuthHeaders;
   query: Record<string, string | string[] | undefined>;
 }
 
@@ -16,6 +19,7 @@ function readIntParam(val: string | string[] | undefined): number {
 }
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
+  if (!requireAuth(req, res)) return;
   const z = readIntParam(req.query.z);
   const x = readIntParam(req.query.x);
   const y = readIntParam(req.query.y);
