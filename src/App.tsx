@@ -5,11 +5,13 @@ import {
   ChevronRight,
   ChevronUp,
   Copy,
+  LogOut,
   PhoneCall,
 } from "lucide-react";
 import AiNewsCard from "./components/AiNewsCard";
 import FloodMap from "./components/FloodMap";
 import HelpChatbot from "./components/HelpChatbot";
+import LoginPage from "./components/LoginPage";
 import SafetyInfoSection from "./components/SafetyInfoSection";
 import SearchPanel from "./components/SearchPanel";
 import StatusCards from "./components/StatusCards";
@@ -34,6 +36,11 @@ import {
   createUnavailableTrafficFlow,
   getDemoTrafficFlow,
 } from "./utils/trafficFlow";
+import {
+  authFetch,
+  setAuthToken,
+  setUnauthorizedListener,
+} from "./utils/authClient";
 import {
   formatShortLocationName,
   interpretInaRiskValue,
@@ -64,6 +71,10 @@ function loadHistory(): SearchLocation[] {
 }
 
 export default function App() {
+  const [authStatus, setAuthStatus] = useState<"loading" | "login" | "setup" | "authenticated">("loading");
+  const [authMode, setAuthMode] = useState<"env" | "claimed" | "setup">("env");
+  const [currentUsername, setCurrentUsername] = useState<string | null>(null);
+
   const [currentLocation, setCurrentLocation] =
     useState<SearchLocation>(DEFAULT_LOCATION);
   const [history, setHistory] = useState<SearchLocation[]>(loadHistory);
@@ -144,7 +155,7 @@ export default function App() {
 
       const fetchInaRiskFromSource = async (force: boolean): Promise<InaRiskResult> => {
         try {
-          const res = await fetch(
+          const res = await authFetch(
             `/api/inarisk?lat=${encodeURIComponent(loc.lat)}&lon=${encodeURIComponent(
               loc.lon
             )}${force ? "&force=1" : ""}`,
@@ -223,7 +234,7 @@ export default function App() {
         cached: boolean;
       }> => {
         try {
-          const res = await fetch("/api/petabencana", {
+          const res = await authFetch("/api/petabencana", {
             signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
           });
           if (res.ok) {
@@ -282,7 +293,7 @@ export default function App() {
 
       const airQualityPromise = (async (): Promise<AirQualityResult> => {
         try {
-          const res = await fetch(
+          const res = await authFetch(
             `/api/air-quality?lat=${encodeURIComponent(loc.lat)}&lon=${encodeURIComponent(
               loc.lon
             )}`,
@@ -323,7 +334,7 @@ export default function App() {
 
       const trafficFlowPromise = (async (): Promise<TrafficFlowResult> => {
         try {
-          const res = await fetch(
+          const res = await authFetch(
             `/api/traffic-flow?lat=${encodeURIComponent(loc.lat)}&lon=${encodeURIComponent(
               loc.lon
             )}`,
@@ -415,7 +426,7 @@ export default function App() {
       }
 
       try {
-        const res = await fetch("/api/cek-berita-ai", {
+        const res = await authFetch("/api/cek-berita-ai", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -465,11 +476,76 @@ export default function App() {
     []
   );
 
-  // Muat data peta & jalankan cek berita AI otomatis saat web dibuka atau lokasi berubah
+  // Check auth status on initial load
   useEffect(() => {
+    let active = true;
+    const checkStatus = async () => {
+      try {
+        const res = await fetch("/api/auth/status", {
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!active) return;
+        if (res.ok) {
+          const json = (await res.json()) as {
+            ok: boolean;
+            mode?: "env" | "claimed" | "setup";
+            authenticated?: boolean;
+            username?: string;
+          };
+          const resolvedMode = json.mode ?? "env";
+          setAuthMode(resolvedMode);
+          if (json.authenticated && json.username) {
+            setCurrentUsername(json.username);
+            setAuthStatus("authenticated");
+          } else if (resolvedMode === "setup") {
+            setAuthStatus("setup");
+          } else {
+            setAuthStatus("login");
+          }
+          return;
+        }
+      } catch {
+        // Fallback ke halaman login
+      }
+      if (active) setAuthStatus("login");
+    };
+    checkStatus();
+
+    setUnauthorizedListener(() => {
+      setAuthToken(null);
+      setCurrentUsername(null);
+      setAuthStatus("login");
+    });
+
+    return () => {
+      active = false;
+      setUnauthorizedListener(null);
+    };
+  }, []);
+
+  // Muat data peta & jalankan cek berita AI otomatis setelah pengguna login atau lokasi berubah
+  useEffect(() => {
+    if (authStatus !== "authenticated") return;
     fetchFloodData(currentLocation, isDemoMode);
     runAiNewsCheck(currentLocation, isDemoMode, false);
-  }, [currentLocation, isDemoMode, fetchFloodData, runAiNewsCheck]);
+  }, [authStatus, currentLocation, isDemoMode, fetchFloodData, runAiNewsCheck]);
+
+  const handleAuthenticated = useCallback((token: string, username: string) => {
+    setAuthToken(token);
+    setCurrentUsername(username);
+    setAuthStatus("authenticated");
+  }, []);
+
+  const handleLogout = useCallback(async () => {
+    try {
+      await authFetch("/api/auth/logout", { method: "POST" });
+    } catch {
+      // Tetap lanjutkan logout lokal
+    }
+    setAuthToken(null);
+    setCurrentUsername(null);
+    setAuthStatus("login");
+  }, []);
 
   // Filter laporan berdasarkan radius aktif (2 / 5 / 10 km)
   const filteredReports = useMemo(
@@ -691,7 +767,7 @@ export default function App() {
 
       // 1. Coba force=1 via backend proxy (bypass cache & race semua endpoint BNPB)
       try {
-        const res = await fetch(
+        const res = await authFetch(
           `/api/inarisk?lat=${encodeURIComponent(
             currentLocation.lat
           )}&lon=${encodeURIComponent(currentLocation.lon)}&force=1`,
@@ -807,6 +883,31 @@ export default function App() {
     URL.revokeObjectURL(url);
   }, [currentLocation, inaRisk]);
 
+  if (authStatus === "loading") {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+        <div className="flex flex-col items-center gap-3 text-slate-600">
+          <img
+            src="/assets/aistudio/cekbanjir_favicon_ebf60fa3.png"
+            alt="Logo CekBanjir ID"
+            referrerPolicy="no-referrer"
+            className="h-12 w-12 object-contain animate-pulse"
+          />
+          <span className="text-xs font-medium">Memeriksa sesi...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (authStatus !== "authenticated") {
+    return (
+      <LoginPage
+        mode={authStatus === "setup" ? "setup" : authMode === "setup" ? "env" : authMode}
+        onAuthenticated={handleAuthenticated}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
       {/* Compact Header */}
@@ -847,7 +948,7 @@ export default function App() {
 
           {/* Toggle Mode Demo */}
           <div className="flex items-center gap-2 shrink-0">
-            <span className="text-xs font-medium text-slate-600 whitespace-nowrap">
+            <span className="hidden sm:inline text-xs font-medium text-slate-600 whitespace-nowrap">
               Mode Demo
             </span>
             <button
@@ -867,6 +968,18 @@ export default function App() {
               />
             </button>
           </div>
+
+          {/* Logout */}
+          <button
+            type="button"
+            onClick={handleLogout}
+            title={currentUsername ? `Keluar (${currentUsername})` : "Keluar"}
+            aria-label="Keluar dari aplikasi"
+            className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-red-50 hover:border-red-200 hover:text-red-700 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Keluar</span>
+          </button>
         </div>
       </header>
 

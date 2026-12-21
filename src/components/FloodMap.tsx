@@ -21,6 +21,7 @@ import type {
   SearchLocation,
   TrafficFlowResult,
 } from "../types/flood";
+import { getAuthToken } from "../utils/authClient";
 import { formatRelativeTimeId } from "../utils/geo";
 
 interface FloodMapProps {
@@ -363,7 +364,49 @@ export default function FloodMap({
     let errorCount = 0;
     setTrafficStatus("loading");
 
-    const trafficLayer = L.tileLayer(
+    const AuthorizedTrafficLayer = L.TileLayer.extend({
+      createTile(
+        this: L.TileLayer,
+        coords: L.Coords,
+        done: L.DoneCallback
+      ): HTMLElement {
+        const tile = document.createElement("img") as HTMLImageElement & {
+          _objectUrl?: string;
+          _abortCtrl?: AbortController;
+        };
+        tile.alt = "";
+        tile.setAttribute("role", "presentation");
+
+        const url = this.getTileUrl(coords);
+        const token = getAuthToken();
+        const ctrl = new AbortController();
+        tile._abortCtrl = ctrl;
+
+        fetch(url, {
+          signal: ctrl.signal,
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        })
+          .then((res) => {
+            if (!res.ok) throw new Error(`tile_http_${res.status}`);
+            return res.blob();
+          })
+          .then((blob) => {
+            if (ctrl.signal.aborted) return;
+            const objectUrl = URL.createObjectURL(blob);
+            tile._objectUrl = objectUrl;
+            tile.onload = () => done(undefined, tile);
+            tile.onerror = () => done(new Error("tile_img_error"), tile);
+            tile.src = objectUrl;
+          })
+          .catch((err) => {
+            if (!ctrl.signal.aborted) done(err as Error, tile);
+          });
+
+        return tile;
+      },
+    }) as new (urlTemplate: string, options?: L.TileLayerOptions) => L.TileLayer;
+
+    const trafficLayer = new AuthorizedTrafficLayer(
       "/api/traffic-tile?z={z}&x={x}&y={y}",
       {
         pane: "trafficPane",
@@ -372,6 +415,18 @@ export default function FloodMap({
         attribution: "Traffic &copy; TomTom",
       }
     );
+
+    trafficLayer.on("tileunload", (event: L.TileEvent) => {
+      const img = event.tile as HTMLImageElement & {
+        _objectUrl?: string;
+        _abortCtrl?: AbortController;
+      };
+      img._abortCtrl?.abort();
+      if (img._objectUrl) {
+        URL.revokeObjectURL(img._objectUrl);
+        img._objectUrl = undefined;
+      }
+    });
 
     trafficLayer.on("tileload", () => {
       loadedAny = true;

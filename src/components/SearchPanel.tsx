@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import type { NominatimSuggestion, SearchLocation } from "../types/flood";
 import { QUICK_CHIPS } from "../data/demoData";
+import { authFetch } from "../utils/authClient";
 import { formatShortLocationName } from "../utils/geo";
 
 interface SearchPanelProps {
@@ -93,7 +94,7 @@ export default function SearchPanel({
         } catch {
           clearTimeout(timeoutId);
           // Fallback ke backend proxy jika browser dibatasi
-          const proxyRes = await fetch(
+          const proxyRes = await authFetch(
             `/api/nominatim?q=${encodeURIComponent(trimmed)}`,
             { signal: AbortSignal.timeout(8000) }
           );
@@ -164,7 +165,7 @@ export default function SearchPanel({
         if (!res.ok) throw new Error("Direct Nominatim failed");
         data = (await res.json()) as NominatimSuggestion[];
       } catch {
-        const proxyRes = await fetch(
+        const proxyRes = await authFetch(
           `/api/nominatim?q=${encodeURIComponent(trimmed)}`,
           { signal: AbortSignal.timeout(8000) }
         );

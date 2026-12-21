@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { MessageSquare, RotateCcw, Send, X } from "lucide-react";
+import { authFetch } from "../utils/authClient";
 
 interface ChatMessage {
   id: string;
@@ -71,7 +72,7 @@ export default function HelpChatbot({ context }: HelpChatbotProps) {
     setIsLoading(true);
 
     try {
-      const res = await fetch("/api/chat-help", {
+      const res = await authFetch("/api/chat-help", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

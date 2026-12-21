@@ -1,4 +1,5 @@
 import "dotenv/config";
+import crypto from "crypto";
 import express from "express";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -322,9 +323,342 @@ async function fetchIndonesianBalancedNewsRss(
   return { banjir, traffic, udara, combined };
 }
 
+// ===== Server-Side Authentication (scrypt + HMAC-SHA256 Bearer Tokens) =====
+const SESSION_SECRET =
+  process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString("hex");
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_FAILURES = 10;
+
+interface ClaimedAdminRecord {
+  username: string;
+  salt: string;
+  hashHex: string;
+}
+
+let claimedAdmin: ClaimedAdminRecord | null = null;
+const revokedTokenIds = new Map<string, number>();
+const loginFailures = new Map<string, { count: number; resetAt: number }>();
+
+function getEnvAdminCredentials(): { username: string; password: string } | null {
+  const password = process.env.APP_ADMIN_PASSWORD?.trim();
+  if (!password) return null;
+  const username = process.env.APP_ADMIN_USERNAME?.trim() || "admin";
+  return { username, password };
+}
+
+function safeStringEqual(a: string, b: string): boolean {
+  const hashA = crypto.createHash("sha256").update(a, "utf8").digest();
+  const hashB = crypto.createHash("sha256").update(b, "utf8").digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
+
+function deriveScryptHex(password: string, salt: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    crypto.scrypt(password, salt, 64, (err, derivedKey) => {
+      if (err) reject(err);
+      else resolve(derivedKey.toString("hex"));
+    });
+  });
+}
+
+async function verifyScryptPassword(
+  password: string,
+  salt: string,
+  expectedHex: string
+): Promise<boolean> {
+  const actualHex = await deriveScryptHex(password, salt);
+  const actualBuf = Buffer.from(actualHex, "hex");
+  const expectedBuf = Buffer.from(expectedHex, "hex");
+  if (actualBuf.length !== expectedBuf.length) return false;
+  return crypto.timingSafeEqual(actualBuf, expectedBuf);
+}
+
+function signSessionToken(username: string): { token: string; expiresAt: number } {
+  const now = Date.now();
+  const expiresAt = now + SESSION_TTL_MS;
+  const payload = {
+    u: username,
+    jti: crypto.randomBytes(16).toString("hex"),
+    iat: now,
+    exp: expiresAt,
+  };
+  const encodedPayload = Buffer.from(JSON.stringify(payload), "utf8").toString(
+    "base64url"
+  );
+  const sig = crypto
+    .createHmac("sha256", SESSION_SECRET)
+    .update(encodedPayload)
+    .digest("base64url");
+  return { token: `${encodedPayload}.${sig}`, expiresAt };
+}
+
+function verifySessionToken(
+  token: string
+): { username: string; jti: string; exp: number } | null {
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const [encodedPayload, sig] = parts;
+  if (!encodedPayload || !sig) return null;
+
+  const expectedSig = crypto
+    .createHmac("sha256", SESSION_SECRET)
+    .update(encodedPayload)
+    .digest("base64url");
+
+  const sigBuf = Buffer.from(sig, "utf8");
+  const expectedBuf = Buffer.from(expectedSig, "utf8");
+  if (sigBuf.length !== expectedBuf.length) return null;
+  if (!crypto.timingSafeEqual(sigBuf, expectedBuf)) return null;
+
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(encodedPayload, "base64url").toString("utf8")
+    ) as { u?: unknown; jti?: unknown; exp?: unknown };
+    if (
+      typeof parsed.u !== "string" ||
+      typeof parsed.jti !== "string" ||
+      typeof parsed.exp !== "number"
+    ) {
+      return null;
+    }
+    const now = Date.now();
+    if (parsed.exp <= now) return null;
+    if (revokedTokenIds.has(parsed.jti)) return null;
+    return { username: parsed.u, jti: parsed.jti, exp: parsed.exp };
+  } catch {
+    return null;
+  }
+}
+
+function extractBearerToken(req: express.Request): string | null {
+  const authHeader = req.headers.authorization;
+  if (typeof authHeader !== "string" || !authHeader.startsWith("Bearer ")) {
+    return null;
+  }
+  const token = authHeader.slice(7).trim();
+  return token || null;
+}
+
+function pruneRevokedTokens() {
+  const now = Date.now();
+  for (const [jti, exp] of revokedTokenIds.entries()) {
+    if (exp <= now) revokedTokenIds.delete(jti);
+  }
+}
+
+function getClientKey(req: express.Request): string {
+  return req.ip || req.socket.remoteAddress || "unknown";
+}
+
+function isLoginRateLimited(key: string): boolean {
+  const entry = loginFailures.get(key);
+  if (!entry) return false;
+  if (entry.resetAt <= Date.now()) {
+    loginFailures.delete(key);
+    return false;
+  }
+  return entry.count >= LOGIN_MAX_FAILURES;
+}
+
+function recordLoginFailure(key: string) {
+  const now = Date.now();
+  const entry = loginFailures.get(key);
+  if (!entry || entry.resetAt <= now) {
+    loginFailures.set(key, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
+  } else {
+    entry.count += 1;
+  }
+}
+
 async function startServer() {
   const app = express();
+  app.set("trust proxy", 1);
   app.use(express.json({ limit: "64kb" }));
+
+  // Public auth status & lifecycle endpoints
+  app.get("/api/auth/status", (req, res) => {
+    const envCreds = getEnvAdminCredentials();
+    const mode: "env" | "claimed" | "setup" = envCreds
+      ? "env"
+      : claimedAdmin
+      ? "claimed"
+      : "setup";
+    const token = extractBearerToken(req);
+    const session = token ? verifySessionToken(token) : null;
+
+    res.json({
+      ok: true,
+      mode,
+      configured: mode !== "setup",
+      authenticated: Boolean(session),
+      username: session?.username,
+    });
+  });
+
+  // One-time first-run admin claim (only available when APP_ADMIN_PASSWORD is unset and unclaimed)
+  app.post("/api/auth/setup", async (req, res) => {
+    if (getEnvAdminCredentials() || claimedAdmin) {
+      res.status(409).json({
+        ok: false,
+        error: "Akun admin sudah dikonfigurasi. Silakan masuk melalui halaman login.",
+      });
+      return;
+    }
+
+    const username =
+      typeof req.body?.username === "string" ? req.body.username.trim() : "";
+    const password =
+      typeof req.body?.password === "string" ? req.body.password : "";
+
+    if (!/^[a-zA-Z0-9._-]{3,40}$/.test(username)) {
+      res.status(400).json({
+        ok: false,
+        error: "Username harus 3–40 karakter (huruf, angka, titik, garis bawah, atau strip).",
+      });
+      return;
+    }
+
+    if (password.length < 6 || password.length > 128) {
+      res.status(400).json({
+        ok: false,
+        error: "Password minimal 6 karakter.",
+      });
+      return;
+    }
+
+    const salt = crypto.randomBytes(16).toString("hex");
+    const hashHex = await deriveScryptHex(password, salt);
+    // Double-check atomically after async scrypt
+    if (getEnvAdminCredentials() || claimedAdmin) {
+      res.status(409).json({
+        ok: false,
+        error: "Akun admin sudah dikonfigurasi. Silakan masuk melalui halaman login.",
+      });
+      return;
+    }
+
+    claimedAdmin = { username, salt, hashHex };
+    const { token, expiresAt } = signSessionToken(username);
+    res.status(201).json({
+      ok: true,
+      token,
+      username,
+      expiresAt,
+      mode: "claimed",
+    });
+  });
+
+  app.post("/api/auth/login", async (req, res) => {
+    const clientKey = getClientKey(req);
+    if (isLoginRateLimited(clientKey)) {
+      res.status(429).json({
+        ok: false,
+        error: "Terlalu banyak percobaan login gagal. Coba lagi dalam beberapa menit.",
+      });
+      return;
+    }
+
+    const envCreds = getEnvAdminCredentials();
+    if (!envCreds && !claimedAdmin) {
+      res.status(409).json({
+        ok: false,
+        needsSetup: true,
+        error: "Kredensial admin belum diatur. Silakan buat akun admin terlebih dahulu.",
+      });
+      return;
+    }
+
+    const username =
+      typeof req.body?.username === "string" ? req.body.username.trim() : "";
+    const password =
+      typeof req.body?.password === "string" ? req.body.password : "";
+
+    if (!username || !password) {
+      res.status(400).json({
+        ok: false,
+        error: "Username dan password wajib diisi.",
+      });
+      return;
+    }
+
+    let valid = false;
+    let resolvedUsername = username;
+
+    if (envCreds) {
+      // Environment secrets always take precedence over any claimed fallback hash
+      const userOk = safeStringEqual(username, envCreds.username);
+      const passOk = safeStringEqual(password, envCreds.password);
+      valid = userOk && passOk;
+      resolvedUsername = envCreds.username;
+    } else if (claimedAdmin) {
+      const userOk = safeStringEqual(username, claimedAdmin.username);
+      const passOk = await verifyScryptPassword(
+        password,
+        claimedAdmin.salt,
+        claimedAdmin.hashHex
+      );
+      valid = userOk && passOk;
+      resolvedUsername = claimedAdmin.username;
+    }
+
+    if (!valid) {
+      recordLoginFailure(clientKey);
+      res.status(401).json({
+        ok: false,
+        error: "Username atau password salah.",
+      });
+      return;
+    }
+
+    loginFailures.delete(clientKey);
+    const { token, expiresAt } = signSessionToken(resolvedUsername);
+    res.json({
+      ok: true,
+      token,
+      username: resolvedUsername,
+      expiresAt,
+      mode: envCreds ? "env" : "claimed",
+    });
+  });
+
+  app.get("/api/auth/me", (req, res) => {
+    const token = extractBearerToken(req);
+    const session = token ? verifySessionToken(token) : null;
+    if (!session) {
+      res.status(401).json({ ok: false, error: "Sesi tidak aktif." });
+      return;
+    }
+    res.json({ ok: true, username: session.username, expiresAt: session.exp });
+  });
+
+  app.post("/api/auth/logout", (req, res) => {
+    pruneRevokedTokens();
+    const token = extractBearerToken(req);
+    const session = token ? verifySessionToken(token) : null;
+    if (session) {
+      revokedTokenIds.set(session.jti, session.exp);
+    }
+    res.json({ ok: true });
+  });
+
+  // Protect all application data & AI API endpoints behind server-verified Bearer tokens
+  app.use("/api", (req, res, next) => {
+    if (req.path.startsWith("/auth/")) {
+      next();
+      return;
+    }
+    const token = extractBearerToken(req);
+    const session = token ? verifySessionToken(token) : null;
+    if (!session) {
+      res.status(401).json({
+        ok: false,
+        error: "Sesi belum aktif atau telah berakhir. Silakan login kembali.",
+      });
+      return;
+    }
+    next();
+  });
 
   // Proxy inaRISK BNPB Identify API with fast fallback, force=1 race mode, and 24-hour grid caching (~110m)
   app.get("/api/inarisk", async (req, res) => {
