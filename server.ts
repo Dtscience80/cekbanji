@@ -642,6 +642,101 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  // Change password for the active claimed admin session (env secrets always take precedence)
+  app.post("/api/auth/change-password", async (req, res) => {
+    const token = extractBearerToken(req);
+    const session = token ? verifySessionToken(token) : null;
+    if (!session) {
+      res.status(401).json({
+        ok: false,
+        error: "Sesi belum aktif atau telah berakhir. Silakan login kembali.",
+      });
+      return;
+    }
+
+    if (getEnvAdminCredentials()) {
+      res.status(409).json({
+        ok: false,
+        error:
+          "Password dikelola melalui APP_ADMIN_PASSWORD di Settings > Secrets. Perbarui nilai secret tersebut untuk mengganti password.",
+      });
+      return;
+    }
+
+    if (!claimedAdmin) {
+      res.status(409).json({
+        ok: false,
+        error: "Akun admin belum diaktifkan.",
+      });
+      return;
+    }
+
+    const clientKey = `chg:${getClientKey(req)}`;
+    if (isLoginRateLimited(clientKey)) {
+      res.status(429).json({
+        ok: false,
+        error: "Terlalu banyak percobaan gagal. Coba lagi dalam beberapa menit.",
+      });
+      return;
+    }
+
+    const currentPassword =
+      typeof req.body?.currentPassword === "string" ? req.body.currentPassword : "";
+    const newPassword =
+      typeof req.body?.newPassword === "string" ? req.body.newPassword : "";
+
+    if (!currentPassword || !newPassword) {
+      res.status(400).json({
+        ok: false,
+        error: "Password lama dan password baru wajib diisi.",
+      });
+      return;
+    }
+
+    if (newPassword.length < 6 || newPassword.length > 128) {
+      res.status(400).json({
+        ok: false,
+        error: "Password baru minimal 6 karakter.",
+      });
+      return;
+    }
+
+    const valid = await verifyScryptPassword(
+      currentPassword,
+      claimedAdmin.salt,
+      claimedAdmin.hashHex
+    );
+    if (!valid) {
+      recordLoginFailure(clientKey);
+      res.status(401).json({
+        ok: false,
+        error: "Password lama tidak sesuai.",
+      });
+      return;
+    }
+
+    loginFailures.delete(clientKey);
+    const newSalt = crypto.randomBytes(16).toString("hex");
+    const newHashHex = await deriveScryptHex(newPassword, newSalt);
+    claimedAdmin = {
+      username: claimedAdmin.username,
+      salt: newSalt,
+      hashHex: newHashHex,
+    };
+
+    pruneRevokedTokens();
+    revokedTokenIds.set(session.jti, session.exp);
+    const { token: newToken, expiresAt } = signSessionToken(claimedAdmin.username);
+
+    res.json({
+      ok: true,
+      token: newToken,
+      username: claimedAdmin.username,
+      expiresAt,
+      message: "Password berhasil diperbarui.",
+    });
+  });
+
   // Protect all application data & AI API endpoints behind server-verified Bearer tokens
   app.use("/api", (req, res, next) => {
     if (req.path.startsWith("/auth/")) {

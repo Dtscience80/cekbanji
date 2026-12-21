@@ -5,10 +5,12 @@ import {
   ChevronRight,
   ChevronUp,
   Copy,
+  KeyRound,
   LogOut,
   PhoneCall,
 } from "lucide-react";
 import AiNewsCard from "./components/AiNewsCard";
+import ChangePasswordModal from "./components/ChangePasswordModal";
 import FloodMap from "./components/FloodMap";
 import HelpChatbot from "./components/HelpChatbot";
 import LoginPage from "./components/LoginPage";
@@ -74,6 +76,7 @@ export default function App() {
   const [authStatus, setAuthStatus] = useState<"loading" | "login" | "setup" | "authenticated">("loading");
   const [authMode, setAuthMode] = useState<"env" | "claimed" | "setup">("env");
   const [currentUsername, setCurrentUsername] = useState<string | null>(null);
+  const [showChangePassword, setShowChangePassword] = useState(false);
 
   const [currentLocation, setCurrentLocation] =
     useState<SearchLocation>(DEFAULT_LOCATION);
@@ -969,6 +972,18 @@ export default function App() {
             </button>
           </div>
 
+          {/* Change Password */}
+          <button
+            type="button"
+            onClick={() => setShowChangePassword(true)}
+            title="Ganti password"
+            aria-label="Ganti password akun"
+            className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <KeyRound className="w-3.5 h-3.5 text-slate-600" />
+            <span className="hidden md:inline">Password</span>
+          </button>
+
           {/* Logout */}
           <button
             type="button"
@@ -1191,6 +1206,13 @@ export default function App() {
           isDemoMode,
         }}
       />
+      {showChangePassword && (
+        <ChangePasswordModal
+          username={currentUsername}
+          authMode={authMode}
+          onClose={() => setShowChangePassword(false)}
+        />
+      )}
     </div>
   );
 }
