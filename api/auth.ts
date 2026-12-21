@@ -6,7 +6,7 @@ import {
   signSessionToken,
   verifySessionToken,
   type AuthHeaders,
-} from "./_lib/auth";
+} from "./_lib/auth.js";
 
 interface ApiRequest {
   method?: string;
@@ -78,7 +78,8 @@ function parseBody(body: unknown): Record<string, unknown> {
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
   res.setHeader("Cache-Control", "no-store");
-  const action = resolveAction(req);
+  try {
+    const action = resolveAction(req);
   const method = (req.method || "GET").toUpperCase();
 
   if (action === "status") {
@@ -234,4 +235,11 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   }
 
   res.status(404).json({ ok: false, error: "Endpoint autentikasi tidak ditemukan." });
+  } catch (err) {
+    console.error("Auth handler error:", err instanceof Error ? err.message : "unknown");
+    res.status(500).json({
+      ok: false,
+      error: "Terjadi kesalahan internal pada server autentikasi. Periksa log Vercel untuk detailnya.",
+    });
+  }
 }

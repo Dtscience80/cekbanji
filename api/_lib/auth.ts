@@ -1,4 +1,4 @@
-import crypto from "crypto";
+import crypto from "node:crypto";
 
 export interface AuthHeaders {
   authorization?: string | string[];

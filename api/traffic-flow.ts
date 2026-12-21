@@ -1,4 +1,4 @@
-import { requireAuth, type AuthHeaders } from "./_lib/auth";
+import { requireAuth, type AuthHeaders } from "./_lib/auth.js";
 
 interface ApiRequest {
   headers?: AuthHeaders;
