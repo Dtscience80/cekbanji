@@ -99,12 +99,18 @@ const DEMO_SCENARIOS: Array<{
         },
       ],
       aiSummary: {
+        banjir:
+          "Kawasan Jl. Raya Puspiptek dan Muncul, Setu relatif aman; genangan ringan lokal 15–20 cm sempat terjadi di titik drainase saat hujan sore.",
+        traffic:
+          "Arus lalu lintas koridor Puspiptek – Simpang Muncul terpantau lancar hingga padat ringan di jam pulang kerja.",
+        udara:
+          "Kualitas udara sekitar Serpong/Setu berada pada rentang Baik hingga Sedang berdasarkan simulasi PM2.5.",
         statusTerkini:
           "Koridor Jl. Raya Puspiptek dan kawasan Muncul, Setu secara umum terpantau lancar; genangan ringan lokal 15–20 cm sempat terjadi di beberapa titik drainase saat hujan sore.",
         sumberWaktu:
-          "Simulasi Info BPBD Kota Tangerang Selatan & Pantauan Lalu Lintas Tangsel (hari ini).",
+          "Simulasi Info BPBD Tangerang Selatan, TomTom Traffic & OpenWeatherMap (hari ini).",
         saranMitigasi:
-          "Tetap waspada di cekungan menuju Simpang Muncul – Serpong dan cek tinggi muka air Sungai Cisadane sebelum melintasi jalur alternatif.",
+          "Tetap waspada di cekungan menuju Simpang Muncul – Serpong dan cek kepadatan jalan sebelum melintasi jalur alternatif.",
         rawText: "",
       },
     },
@@ -157,12 +163,18 @@ const DEMO_SCENARIOS: Array<{
         },
       ],
       aiSummary: {
+        banjir:
+          "Terpantau genangan air 25–85 cm di beberapa titik cekungan Dayeuhkolot dan Citeureup akibat curah hujan lebat di hulu Citarum.",
+        traffic:
+          "Arus kendaraan di sekitar Pasar Dayeuhkolot dan Jl. Mohammad Toha melambat padat akibat genangan di jalur lambat.",
+        udara:
+          "Kualitas udara sekitar Bandung Selatan terpantau Sedang dengan kelembapan tinggi pascahujan.",
         statusTerkini:
           "Terpantau genangan air di beberapa titik cekungan Dayeuhkolot dan Citeureup dengan ketinggian 25–85 cm akibat curah hujan lebat di hulu Sungai Citarum.",
         sumberWaktu:
-          "Simulasi Ringkasan BPBD Kab. Bandung & Laporan Warga (diperbarui hari ini, pukul 18.30 WIB).",
+          "Simulasi Ringkasan BPBD Kab. Bandung, TomTom Traffic & OpenWeatherMap (hari ini).",
         saranMitigasi:
-          "Hindari Jl. Raya Dayeuhkolot dekat jembatan Citarum untuk sementara; gunakan jalur alternatif via Bojongsoang – Buah Batu dan amankan dokumen penting di lantai atas.",
+          "Hindari Jl. Raya Dayeuhkolot dekat jembatan Citarum untuk sementara; gunakan jalur alternatif via Bojongsoang – Buah Batu.",
         rawText: "",
       },
     },
@@ -204,10 +216,16 @@ const DEMO_SCENARIOS: Array<{
         },
       ],
       aiSummary: {
+        banjir:
+          "Wilayah Cieunteung dan Andir, Baleendah mengalami genangan lokal setinggi 35–75 cm menyusul kenaikan debit Sungai Citarum.",
+        traffic:
+          "Kepadatan lalu lintas meningkat di ruas Andir – Katapang akibat penyempitan lajur yang dapat dilalui kendaraan.",
+        udara:
+          "Kualitas udara terpantau Baik–Sedang berkat hembusan angin dan hujan lokal di wilayah cekungan Bandung.",
         statusTerkini:
           "Wilayah Cieunteung dan Andir, Baleendah mengalami genangan lokal setinggi 35–75 cm menyusul kenaikan debit Sungai Citarum.",
         sumberWaktu:
-          "Simulasi Pantauan BPBD Kab. Bandung & Posko Banjir Baleendah (hari ini).",
+          "Simulasi Pantauan BPBD Kab. Bandung, TomTom Traffic & OpenWeatherMap (hari ini).",
         saranMitigasi:
           "Gunakan rute alternatif melalui Jl. Siliwangi – Banjaran atau Jl. Terusan Buah Batu; pantau status pompa kolam retensi Cieunteung.",
         rawText: "",
@@ -251,10 +269,16 @@ const DEMO_SCENARIOS: Array<{
         },
       ],
       aiSummary: {
+        banjir:
+          "Terjadi genangan 20–40 cm di beberapa titik rendah Jl. Kemang Raya dan Kemang Timur dekat aliran Kali Krukut.",
+        traffic:
+          "Lalu lintas arah Antasari – Kemang terpantau padat dengan kecepatan menurun akibat genangan di sisi kiri jalan.",
+        udara:
+          "Kualitas udara Jakarta Selatan terpantau Sedang; pengguna motor disarankan memakai masker di ruas jalan padat.",
         statusTerkini:
           "Terjadi genangan 20–40 cm di beberapa titik rendah Jl. Kemang Raya dan Kemang Timur dekat aliran Kali Krukut.",
         sumberWaktu:
-          "Simulasi Info BPBD DKI Jakarta & Dinas SDA (diperbarui 1 jam terakhir).",
+          "Simulasi Info BPBD DKI Jakarta, TomTom Traffic & OpenWeatherMap (hari ini).",
         saranMitigasi:
           "Pengendara dari arah Antasari menuju Kemang disarankan melewati Jl. Pangeran Antasari layang atau Jl. Ampera Raya.",
         rawText: "",
@@ -287,12 +311,18 @@ const DEMO_SCENARIOS: Array<{
         },
       ],
       aiSummary: {
+        banjir:
+          "Terdapat genangan ringan hingga sedang (sekitar 30 cm) di beberapa ruas permukiman Bekasi Utara, jalan arteri utama tetap dapat dilalui.",
+        traffic:
+          "Arus kendaraan di akses Bekasi Utara terpantau padat pada jam sibuk; kecepatan rata-rata menurun di dekat persimpangan utama.",
+        udara:
+          "Kualitas udara Bekasi Utara berada pada kategori Sedang hingga Tidak Sehat pada jam sibuk sore (simulasi).",
         statusTerkini:
           "Terdapat genangan ringan hingga sedang (sekitar 30 cm) di beberapa ruas permukiman Bekasi Utara, sementara jalan arteri utama masih dapat dilalui.",
         sumberWaktu:
-          "Simulasi BPBD Kota Bekasi & Komunitas Warga (hari ini).",
+          "Simulasi BPBD Kota Bekasi, TomTom Traffic & OpenWeatherMap (hari ini).",
         saranMitigasi:
-          "Pastikan kendaraan tidak diparkir di area cekungan rendah dan pantau ketinggian pintu air Kali Bekasi.",
+          "Pastikan kendaraan tidak diparkir di area cekungan rendah, gunakan masker bila beraktivitas lama di luar, dan cek layer Traffic.",
         rawText: "",
       },
     },
@@ -390,10 +420,13 @@ export function getDemoDataForLocation(
       location: locationName,
       checkedAt: new Date().toISOString(),
       summary: {
+        banjir: `Mode Demo aktif untuk wilayah ${locationName}. Terpantau simulasi genangan ringan 25–45 cm pada titik cekungan.`,
+        traffic: `Simulasi arus lalu lintas sekitar ${locationName} bergerak lancar hingga padat ringan; cek kartu Traffic untuk kecepatan.`,
+        udara: `Simulasi kualitas udara sekitar ${locationName} berada pada kategori Baik hingga Sedang (PM2.5 simulasi).`,
         statusTerkini: `Mode Demo aktif untuk wilayah ${locationName}. Terpantau genangan ringan simulasi sekitar 25–45 cm pada titik cekungan di radius pemantauan.`,
         sumberWaktu: "Simulasi Data CekBanjir ID (diperbarui hari ini).",
         saranMitigasi:
-          "Matikan Mode Demo di kanan atas untuk mengecek data langsung dari server inaRISK BNPB, PetaBencana.id, dan Google Search AI.",
+          "Matikan Mode Demo di kanan atas untuk mengecek data langsung dari server inaRISK BNPB, PetaBencana.id, TomTom Traffic, OpenWeatherMap, dan Google Search AI.",
         rawText: "",
       },
       sources: [

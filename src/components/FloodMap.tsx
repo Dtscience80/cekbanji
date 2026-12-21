@@ -19,6 +19,7 @@ import type {
   InaRiskResult,
   RadiusKm,
   SearchLocation,
+  TrafficFlowResult,
 } from "../types/flood";
 import { formatRelativeTimeId } from "../utils/geo";
 
@@ -26,6 +27,7 @@ interface FloodMapProps {
   location: SearchLocation;
   radiusKm: RadiusKm;
   inaRisk: InaRiskResult | null;
+  trafficFlow: TrafficFlowResult | null;
   airQuality: AirQualityResult | null;
   reports: FloodReport[];
   selectedReportId: string | null;
@@ -86,6 +88,7 @@ export default function FloodMap({
   location,
   radiusKm,
   inaRisk,
+  trafficFlow,
   airQuality,
   reports,
   selectedReportId,
@@ -440,6 +443,24 @@ export default function FloodMap({
     }).addTo(map);
 
     const riskText = inaRisk ? inaRisk.label : "Memuat data...";
+    const trafficHtml = !trafficFlow
+      ? `<div style="font-size:11.5px;color:#64748B;margin-bottom:4px;">Lalu Lintas: Memuat...</div>`
+      : trafficFlow.unavailable
+      ? `<div style="font-size:11.5px;color:#64748B;margin-bottom:4px;">Lalu Lintas: <span style="color:#475569;">Tidak tersedia</span></div>`
+      : `<div style="display:flex;align-items:center;flex-wrap:wrap;gap:5px;font-size:11.5px;color:#334155;margin-bottom:4px;">
+          <span>Traffic:</span>
+          <span style="display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:9999px;background:${escapeHtml(
+            trafficFlow.colorHex
+          )};color:${
+          trafficFlow.status === "Padat" ? "#0F172A" : "#FFFFFF"
+        };font-weight:700;font-size:11px;">${escapeHtml(trafficFlow.status)} · ${
+          trafficFlow.currentSpeedKmh
+        } km/jam</span>
+          <span style="font-family:monospace;color:#475569;">normal ${
+            trafficFlow.freeFlowSpeedKmh
+          }</span>
+        </div>`;
+
     const airQualityHtml = !airQuality
       ? `<div style="font-size:11.5px;color:#64748B;margin-bottom:4px;">Kualitas Udara (ISPU): Memuat...</div>`
       : airQuality.unavailable
@@ -459,13 +480,14 @@ export default function FloodMap({
         </div>`;
 
     const popupHtml = `
-      <div style="min-width:215px;max-width:270px;">
+      <div style="min-width:225px;max-width:280px;">
         <div style="font-weight:700;color:#0F172A;margin-bottom:4px;">${escapeHtml(
           location.shortName
         )}</div>
         <div style="font-size:12px;color:#475569;margin-bottom:4px;">
           Status inaRISK: <strong style="color:#0F172A;">${escapeHtml(riskText)}</strong>
         </div>
+        ${trafficHtml}
         ${airQualityHtml}
         <div style="font-size:11px;color:#64748B;font-family:monospace;">
           ${location.lat.toFixed(5)}, ${location.lon.toFixed(5)} · Radius ${radiusKm} km
@@ -502,7 +524,7 @@ export default function FloodMap({
 
     marker.openPopup();
     mainMarkerRef.current = marker;
-  }, [location, radiusKm, inaRisk, airQuality]);
+  }, [location, radiusKm, inaRisk, trafficFlow, airQuality]);
 
   // Update PetaBencana report markers
   useEffect(() => {

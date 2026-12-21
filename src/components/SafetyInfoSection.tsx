@@ -391,11 +391,10 @@ export default function SafetyInfoSection() {
         </div>
       )}
 
-      {/* Ringkasan PIC & Penafian */}
+      {/* Ringkasan Instansi & Penafian */}
       <div className="rounded-lg border border-slate-200 bg-white p-3 text-[11px] text-slate-600 space-y-1 leading-relaxed">
         <div>
-          <strong>Pembuat &amp; PIC Aplikasi:</strong> Fitra Hidiyanto —{" "}
-          <strong>Pusat Riset Teknologi Transportasi, BRIN</strong>.
+          <strong>Pusat Riset Teknologi Transportasi, BRIN</strong>
         </div>
         <div>
           <strong>Sumber &amp; Penafian:</strong> Data bersumber dari API publik inaRISK

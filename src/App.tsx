@@ -22,12 +22,18 @@ import type {
   PetaBencanaResult,
   RadiusKm,
   SearchLocation,
+  TrafficFlowResult,
 } from "./types/flood";
 import {
   convertPm25ToIspu,
   createUnavailableAirQuality,
   getDemoAirQuality,
 } from "./utils/airQuality";
+import {
+  classifyTrafficFlow,
+  createUnavailableTrafficFlow,
+  getDemoTrafficFlow,
+} from "./utils/trafficFlow";
 import {
   formatShortLocationName,
   interpretInaRiskValue,
@@ -67,6 +73,7 @@ export default function App() {
   const [isLoadingData, setIsLoadingData] = useState(true);
   const [isForcingInaRisk, setIsForcingInaRisk] = useState(false);
   const [inaRisk, setInaRisk] = useState<InaRiskResult | null>(null);
+  const [trafficFlow, setTrafficFlow] = useState<TrafficFlowResult | null>(null);
   const [airQuality, setAirQuality] = useState<AirQualityResult | null>(null);
   const [allReports, setAllReports] = useState<FloodReport[]>([]);
   const [totalIndonesiaReports, setTotalIndonesiaReports] = useState(0);
@@ -120,9 +127,11 @@ export default function App() {
 
       if (demoActive) {
         const demo = getDemoDataForLocation(loc.shortName, loc.lat, loc.lon);
+        const demoTraffic = getDemoTrafficFlow(loc.lat, loc.lon);
         const demoAir = getDemoAirQuality(loc.lat, loc.lon);
         if (fetchId !== activeFetchIdRef.current) return;
         setInaRisk(demo.inaRisk);
+        setTrafficFlow(demoTraffic);
         setAirQuality(demoAir);
         setAllReports(demo.reports);
         setTotalIndonesiaReports(demo.totalIndonesiaReports);
@@ -312,15 +321,69 @@ export default function App() {
         );
       })();
 
-      const [inaRes, pbRes, aqRes] = await Promise.all([
+      const trafficFlowPromise = (async (): Promise<TrafficFlowResult> => {
+        try {
+          const res = await fetch(
+            `/api/traffic-flow?lat=${encodeURIComponent(loc.lat)}&lon=${encodeURIComponent(
+              loc.lon
+            )}`,
+            { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) }
+          );
+          if (res.ok) {
+            const json = (await res.json()) as {
+              ok: boolean;
+              currentSpeed?: number;
+              freeFlowSpeed?: number;
+              currentTravelTime?: number | null;
+              freeFlowTravelTime?: number | null;
+              confidence?: number | null;
+              roadClosure?: boolean;
+              updatedAt?: string;
+              cached?: boolean;
+              unavailable?: boolean;
+              error?: string;
+            };
+            if (
+              json.ok &&
+              !json.unavailable &&
+              typeof json.currentSpeed === "number" &&
+              typeof json.freeFlowSpeed === "number"
+            ) {
+              return classifyTrafficFlow({
+                currentSpeed: json.currentSpeed,
+                freeFlowSpeed: json.freeFlowSpeed,
+                currentTravelTime: json.currentTravelTime,
+                freeFlowTravelTime: json.freeFlowTravelTime,
+                confidence: json.confidence,
+                roadClosure: json.roadClosure,
+                updatedAt: json.updatedAt,
+                cached: json.cached,
+              });
+            }
+            return createUnavailableTrafficFlow(
+              json.error ||
+                "Data kecepatan lalu lintas TomTom belum tersedia untuk titik ini."
+            );
+          }
+        } catch {
+          // Tangani dengan pesan ramah di bawah
+        }
+        return createUnavailableTrafficFlow(
+          "Tidak dapat menghubungi layanan kecepatan lalu lintas TomTom saat ini."
+        );
+      })();
+
+      const [inaRes, pbRes, trafficRes, aqRes] = await Promise.all([
         inaRiskPromise,
         petaBencanaPromise,
+        trafficFlowPromise,
         airQualityPromise,
       ]);
 
       if (fetchId !== activeFetchIdRef.current) return;
 
       setInaRisk(inaRes);
+      setTrafficFlow(trafficRes);
       setAirQuality(aqRes);
       setAllReports(pbRes.reports);
       setTotalIndonesiaReports(pbRes.total);
@@ -560,6 +623,10 @@ export default function App() {
         }).format(lastCheckedAt)
       : "-";
     const riskText = inaRisk ? inaRisk.label : "Belum tersedia";
+    const trafficText =
+      trafficFlow && !trafficFlow.unavailable
+        ? `${trafficFlow.status} · ${trafficFlow.currentSpeedKmh} km/jam (normal ${trafficFlow.freeFlowSpeedKmh} km/jam)`
+        : "Tidak tersedia";
     const airText =
       airQuality && !airQuality.unavailable
         ? `ISPU ${airQuality.ispuValue} (${airQuality.category}) · PM2.5 ${airQuality.pm25.toFixed(1)} µg/m³`
@@ -572,6 +639,7 @@ export default function App() {
       `Info CekBanjir ID — ${currentLocation.shortName}`,
       `Koordinat: ${currentLocation.lat.toFixed(5)}, ${currentLocation.lon.toFixed(5)}`,
       `Kerawanan inaRISK: ${riskText}`,
+      `Lalu Lintas (TomTom): ${trafficText}`,
       `Kualitas Udara (ISPU KLH): ${airText}`,
       `Laporan Terdekat (PetaBencana.id): ${reportText}`,
       `Diperiksa: ${waktu} WIB${isDemoMode ? " (Simulasi Mode Demo)" : ""}`,
@@ -594,6 +662,7 @@ export default function App() {
     lastCheckedAt,
     petaBencanaError,
     radiusKm,
+    trafficFlow,
   ]);
 
   const scrollToSafetyInfo = useCallback(() => {
@@ -707,7 +776,7 @@ export default function App() {
     if (!inaRisk || inaRisk.unavailable) return;
     const payload = {
       source: "inaRISK BNPB via CekBanjir ID",
-      pic: "Fitra Hidiyanto (Pusat Riset Teknologi Transportasi - BRIN)",
+      instansi: "Pusat Riset Teknologi Transportasi - BRIN",
       downloadedAt: new Date().toISOString(),
       location: {
         name: currentLocation.name,
@@ -880,6 +949,7 @@ export default function App() {
                 isLoadingData={isLoadingData}
                 isForcingInaRisk={isForcingInaRisk}
                 inaRisk={inaRisk}
+                trafficFlow={trafficFlow}
                 airQuality={airQuality}
                 petaBencana={petaBencanaResult}
                 radiusKm={radiusKm}
@@ -887,6 +957,8 @@ export default function App() {
                 selectedReportId={selectedReportId}
                 onSelectReport={handleSelectReport}
                 onEnableMapLayer={handleEnableMapLayer}
+                showTrafficLayer={showTrafficLayer}
+                onToggleTrafficLayer={setShowTrafficLayer}
                 onForceConnectInaRisk={handleForceConnectInaRisk}
                 onDownloadInaRiskJson={handleDownloadInaRiskJson}
                 isDemoMode={isDemoMode}
@@ -953,6 +1025,7 @@ export default function App() {
             location={currentLocation}
             radiusKm={radiusKm}
             inaRisk={inaRisk}
+            trafficFlow={trafficFlow}
             airQuality={airQuality}
             reports={filteredReports}
             selectedReportId={selectedReportId}
@@ -970,14 +1043,12 @@ export default function App() {
 
       {/* Compact Attribution Footer */}
       <footer className="h-auto lg:h-9 bg-white border-t border-slate-200 px-4 py-2 lg:py-0 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-center text-[11px] text-slate-500 shrink-0">
-        <span>
-          PIC: Fitra Hidiyanto · Pusat Riset Teknologi Transportasi · BRIN
-        </span>
+        <span>Pusat Riset Teknologi Transportasi · BRIN</span>
         <span className="hidden sm:inline" aria-hidden="true">
           ·
         </span>
         <span>
-          Data Risiko: inaRISK BNPB | Laporan: PetaBencana.id | Lalu Lintas: TomTom |
+          Banjir: inaRISK BNPB &amp; PetaBencana.id | Lalu Lintas: TomTom |
           Udara: OpenWeatherMap | Peta: OpenStreetMap
         </span>
         <span className="hidden sm:inline" aria-hidden="true">
@@ -993,6 +1064,17 @@ export default function App() {
           inaRiskLabel: inaRisk?.label ?? "Memuat",
           reportCount: filteredReports.length,
           radiusKm,
+          trafficStatus:
+            trafficFlow && !trafficFlow.unavailable ? trafficFlow.status : undefined,
+          trafficSpeedKmh:
+            trafficFlow && !trafficFlow.unavailable
+              ? trafficFlow.currentSpeedKmh
+              : undefined,
+          ispuValue:
+            airQuality && !airQuality.unavailable ? airQuality.ispuValue : undefined,
+          ispuCategory:
+            airQuality && !airQuality.unavailable ? airQuality.category : undefined,
+          pm25: airQuality && !airQuality.unavailable ? airQuality.pm25 : undefined,
           isDemoMode,
         }}
       />

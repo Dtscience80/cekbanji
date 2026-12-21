@@ -70,6 +70,9 @@ export interface AiNewsResult {
   location: string;
   checkedAt: string;
   summary: {
+    banjir?: string;
+    traffic?: string;
+    udara?: string;
     statusTerkini: string;
     sumberWaktu: string;
     saranMitigasi: string;
@@ -84,6 +87,33 @@ export interface QuickChipPreset {
   query: string;
   lat: number;
   lon: number;
+}
+
+export type TrafficStatus =
+  | "Lancar"
+  | "Padat"
+  | "Macet"
+  | "Ditutup"
+  | "Tidak Tersedia";
+
+export interface TrafficFlowResult {
+  status: TrafficStatus;
+  currentSpeedKmh: number;
+  freeFlowSpeedKmh: number;
+  currentTravelTimeSec?: number;
+  freeFlowTravelTimeSec?: number;
+  confidence?: number;
+  roadClosure?: boolean;
+  colorHex: string;
+  bgClass: string;
+  textClass: string;
+  borderClass: string;
+  badgeClass: string;
+  advice: string;
+  updatedAt?: string;
+  cached?: boolean;
+  unavailable?: boolean;
+  errorMessage?: string;
 }
 
 export type IspuCategory =

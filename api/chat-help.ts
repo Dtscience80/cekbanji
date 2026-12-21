@@ -10,6 +10,11 @@ interface ApiRequest {
       inaRiskLabel?: unknown;
       reportCount?: unknown;
       radiusKm?: unknown;
+      trafficStatus?: unknown;
+      trafficSpeedKmh?: unknown;
+      ispuValue?: unknown;
+      ispuCategory?: unknown;
+      pm25?: unknown;
       isDemoMode?: unknown;
     };
   };
@@ -82,6 +87,24 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   if (typeof context?.inaRiskLabel === "string" && context.inaRiskLabel) {
     contextLines.push(`Status inaRISK lokasi aktif: ${context.inaRiskLabel.slice(0, 80)}`);
   }
+  if (
+    typeof context?.trafficStatus === "string" &&
+    typeof context?.trafficSpeedKmh === "number"
+  ) {
+    contextLines.push(
+      `Lalu Lintas (TomTom) titik aktif: ${context.trafficStatus.slice(0, 40)} (${context.trafficSpeedKmh} km/jam)`
+    );
+  }
+  if (
+    typeof context?.ispuValue === "number" &&
+    typeof context?.ispuCategory === "string"
+  ) {
+    const pmPart =
+      typeof context.pm25 === "number" ? `, PM2.5 ${context.pm25.toFixed(1)} µg/m³` : "";
+    contextLines.push(
+      `Kualitas Udara (ISPU KLH) titik aktif: ${context.ispuValue} (${context.ispuCategory.slice(0, 40)}${pmPart})`
+    );
+  }
   if (typeof context?.reportCount === "number" && typeof context?.radiusKm === "number") {
     contextLines.push(
       `Laporan aktif PetaBencana terdekat: ${context.reportCount} laporan dalam radius ${context.radiusKm} km`
@@ -93,20 +116,20 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     );
   }
 
-  const systemInstruction = `Anda adalah Asisten Bantuan resmi untuk aplikasi web "CekBanjir ID" (dikembangkan untuk pemantauan kerawanan & genangan banjir di Indonesia).
+  const systemInstruction = `Anda adalah Asisten Bantuan resmi untuk aplikasi web "CekBanjir ID" (dikembangkan oleh Pusat Riset Teknologi Transportasi, BRIN untuk pemantauan terpadu banjir, lalu lintas, dan kualitas udara di Indonesia).
 
-Informasi Pembuat / PIC (Person in Charge) Web ini:
+Informasi Pembuat / PIC (Person in Charge) Web ini (jangan ditampilkan kecuali pengguna bertanya):
 - Pembuat & PIC resmi aplikasi CekBanjir ID adalah **Fitra Hidiyanto**, pegawai **Pusat Riset Teknologi Transportasi — BRIN (Badan Riset dan Inovasi Nasional)**.
 - Jika pengguna bertanya siapa pembuat, developer, pengembang, penanggung jawab, atau PIC web ini, sebutkan dengan jelas: **Fitra Hidiyanto (Pegawai Pusat Riset Teknologi Transportasi, BRIN)**.
 
 Pengetahuan lengkap tentang web CekBanjir ID:
-1. Pencarian Lokasi: Menggunakan Nominatim OpenStreetMap (khusus Indonesia), tombol "Gunakan Lokasi Saya" (GPS), 4 contoh cepat, dan 5 riwayat pencarian terakhir di localStorage.
-2. Sumber Data Banjir:
-   - inaRISK BNPB: Kajian risiko/bahaya banjir historis jangka panjang. Tersedia tombol "Konek Server" untuk memaksa koneksi ulang ke semua endpoint BNPB sekaligus (melewati cache) serta fallback langsung dari browser, dan tombol "Unduh JSON" untuk mengunduh data titik tersebut.
-   - PetaBencana.id: Laporan genangan aktif real-time 72 jam terakhir dengan radius 2 km, 5 km, atau 10 km.
-   - Info & Berita Banjir Hari Ini (AI): Ringkasan berita harian terkini yang otomatis dimuat untuk lokasi yang dicek menggunakan pencarian web terverifikasi.
-3. Peta Interaktif (Leaflet.js): Overlay peta inaRISK BNPB dengan slider transparansi 0-100%, pengalih basemap, dan panel kiri yang dapat di-minimize.
-4. Informasi Darurat & Keselamatan: BNPB (117), BASARNAS (115), Layanan Darurat (112), PLN (123), Ambulans (119), Polri (110).
+1. Pencarian Lokasi: Nominatim OpenStreetMap (khusus Indonesia), tombol GPS, pin yang dapat digeser manual di peta, tombol "Pilih Titik Peta", contoh lokasi cepat, dan riwayat pencarian lokal.
+2. Tiga Pilar Informasi Real-Time:
+   - Banjir (inaRISK BNPB & PetaBencana.id): Risiko historis + laporan genangan aktif 72 jam (radius 2/5/10 km).
+   - Lalu Lintas / Traffic (TomTom): Layer jalan real-time (Hijau = Lancar, Kuning = Padat, Merah = Macet) + status & kecepatan (km/jam) di titik lokasi.
+   - Kualitas Udara & ISPU (OpenWeatherMap / KLH): Konversi PM2.5 ke ISPU Indonesia (Baik, Sedang, Tidak Sehat, Sangat Tidak Sehat, Berbahaya).
+3. Info Harian AI: Ringkasan berita harian terpadu untuk Banjir & Cuaca, Lalu Lintas, dan Kualitas Udara di sekitar lokasi aktif.
+4. Peta Interaktif (Leaflet.js): Overlay inaRISK (default 35%), layer Traffic TomTom independen, basemap Jalan/Satelit, panel yang dapat di-minimize/expand.
 
 Konteks sesi pengguna saat ini:
 ${contextLines.length > 0 ? contextLines.join("\n") : "Belum ada konteks tambahan."}

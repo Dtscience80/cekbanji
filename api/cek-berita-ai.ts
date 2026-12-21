@@ -39,6 +39,43 @@ function isSafeHttpUrl(rawUrl: string): boolean {
 
 function parseThreePoints(text: string) {
   const clean = text.trim();
+  const stripMarkdown = (s: string) =>
+    s
+      .replace(/\*\*/g, "")
+      .replace(/^\s*[-•]\s*/gm, "")
+      .trim();
+
+  const banjirMatch = clean.match(
+    /(?:^|\n)\s*(?:1\.|\*\*1\.|\*|-)?\s*\*?\*?Banjir\s*(?:&|\/|dan)?\s*(?:Cuaca)?\*?\*?\s*[:\-–]\s*([\s\S]*?)(?=(?:\n\s*(?:2\.|\*\*2\.|\*|-)?\s*\*?\*?(?:Lalu Lintas|Traffic)|$))/i
+  );
+  const trafficMatch = clean.match(
+    /(?:^|\n)\s*(?:2\.|\*\*2\.|\*|-)?\s*\*?\*?(?:Lalu Lintas|Traffic)(?:\s*\([^)]*\))?\*?\*?\s*[:\-–]\s*([\s\S]*?)(?=(?:\n\s*(?:3\.|\*\*3\.|\*|-)?\s*\*?\*?(?:Kualitas Udara|Udara|ISPU)|$))/i
+  );
+  const udaraMatch = clean.match(
+    /(?:^|\n)\s*(?:3\.|\*\*3\.|\*|-)?\s*\*?\*?(?:Kualitas Udara|Udara)(?:\s*\([^)]*\))?\*?\*?\s*[:\-–]\s*([\s\S]*?)(?=(?:\n\s*(?:4\.|\*\*4\.|\*|-)?\s*\*?\*?Sumber|$))/i
+  );
+  const sumberBalancedMatch = clean.match(
+    /(?:^|\n)\s*(?:4\.|\*\*4\.|\*|-)?\s*\*?\*?Sumber\s*(?:&|\/|dan)?\s*Waktu\*?\*?\s*[:\-–]\s*([\s\S]*?)(?=(?:\n\s*(?:5\.|\*\*5\.|\*|-)?\s*\*?\*?Saran|$))/i
+  );
+  const saranBalancedMatch = clean.match(
+    /(?:^|\n)\s*(?:5\.|\*\*5\.|\*|-)?\s*\*?\*?Saran\s*(?:Rute)?\s*(?:&|\/|dan)?\s*Mitigasi\*?\*?\s*[:\-–]\s*([\s\S]*)$/i
+  );
+
+  if (banjirMatch || trafficMatch || udaraMatch) {
+    const banjir = banjirMatch ? stripMarkdown(banjirMatch[1]) : "";
+    const traffic = trafficMatch ? stripMarkdown(trafficMatch[1]) : "";
+    const udara = udaraMatch ? stripMarkdown(udaraMatch[1]) : "";
+    return {
+      banjir,
+      traffic,
+      udara,
+      statusTerkini: [banjir, traffic, udara].filter(Boolean).join(" "),
+      sumberWaktu: sumberBalancedMatch ? stripMarkdown(sumberBalancedMatch[1]) : "",
+      saranMitigasi: saranBalancedMatch ? stripMarkdown(saranBalancedMatch[1]) : "",
+      rawText: clean,
+    };
+  }
+
   const statusMatch = clean.match(
     /(?:^|\n)\s*(?:1\.|\*\*1\.|\*|-)?\s*\*?\*?Status Terkini\*?\*?\s*[:\-–]\s*([\s\S]*?)(?=(?:\n\s*(?:2\.|\*\*2\.|\*|-)?\s*\*?\*?Sumber|$))/i
   );
@@ -48,12 +85,6 @@ function parseThreePoints(text: string) {
   const saranMatch = clean.match(
     /(?:^|\n)\s*(?:3\.|\*\*3\.|\*|-)?\s*\*?\*?Saran\s*(?:Rute)?\s*(?:&|\/|dan)?\s*Mitigasi\*?\*?\s*[:\-–]\s*([\s\S]*)$/i
   );
-
-  const stripMarkdown = (s: string) =>
-    s
-      .replace(/\*\*/g, "")
-      .replace(/^\s*[-•]\s*/gm, "")
-      .trim();
 
   return {
     statusTerkini: statusMatch ? stripMarkdown(statusMatch[1]) : "",
@@ -103,7 +134,7 @@ function decodeXmlEntities(str: string): string {
     .trim();
 }
 
-function buildNewsSearchQueries(locationName: string): string[] {
+function extractRegionLabel(locationName: string): string {
   const parts = locationName
     .split(",")
     .map((p) =>
@@ -116,22 +147,22 @@ function buildNewsSearchQueries(locationName: string): string[] {
     )
     .filter(Boolean);
 
-  const queries: string[] = [];
   if (parts.length >= 2) {
-    const areaPart = parts.slice(-3, -1).join(" ") || parts.slice(0, 2).join(" ");
-    if (areaPart) queries.push(`banjir ${areaPart}`);
+    return parts[parts.length - 2] || parts[0];
   }
-  const primaryRegion = parts.length >= 2 ? parts[parts.length - 2] : parts[0];
-  if (primaryRegion) {
-    queries.push(`banjir ${primaryRegion}`);
-  }
-  if (parts[0] && parts[0] !== primaryRegion) {
-    queries.push(`banjir ${parts[0]}`);
-  }
-  return Array.from(new Set(queries)).slice(0, 2);
+  return parts[0] || locationName.trim();
 }
 
-async function fetchGoogleNewsRss(query: string): Promise<RssNewsItem[]> {
+function buildNewsSearchQueries(locationName: string): string[] {
+  const region = extractRegionLabel(locationName);
+  return [
+    `banjir ${region}`,
+    `("lalu lintas" OR macet OR rekayasa) ${region}`,
+    `("kualitas udara" OR polusi OR ISPU) ${region}`,
+  ];
+}
+
+async function fetchGoogleNewsRss(query: string, limit = 2): Promise<RssNewsItem[]> {
   const rssUrl = new URL("https://news.google.com/rss/search");
   rssUrl.searchParams.set("q", query);
   rssUrl.searchParams.set("hl", "id");
@@ -165,22 +196,32 @@ async function fetchGoogleNewsRss(query: string): Promise<RssNewsItem[]> {
     if (title && url && isSafeHttpUrl(url)) {
       items.push({ title, url, pubDate, source });
     }
-    if (items.length >= 5) break;
+    if (items.length >= limit) break;
   }
   return items;
 }
 
-async function fetchIndonesianFloodNewsRss(locationName: string): Promise<RssNewsItem[]> {
-  const queries = buildNewsSearchQueries(locationName);
-  for (const q of queries) {
-    try {
-      const items = await fetchGoogleNewsRss(q);
-      if (items.length > 0) return items;
-    } catch {
-      // Coba query wilayah yang lebih luas
+async function fetchIndonesianBalancedNewsRss(locationName: string) {
+  const [banjirQ, trafficQ, udaraQ] = buildNewsSearchQueries(locationName);
+  const [banjirRes, trafficRes, udaraRes] = await Promise.allSettled([
+    fetchGoogleNewsRss(banjirQ, 2),
+    fetchGoogleNewsRss(trafficQ, 2),
+    fetchGoogleNewsRss(udaraQ, 2),
+  ]);
+
+  const banjir = banjirRes.status === "fulfilled" ? banjirRes.value : [];
+  const traffic = trafficRes.status === "fulfilled" ? trafficRes.value : [];
+  const udara = udaraRes.status === "fulfilled" ? udaraRes.value : [];
+
+  const seen = new Set<string>();
+  const combined: RssNewsItem[] = [];
+  for (const item of [...banjir, ...traffic, ...udara]) {
+    if (!seen.has(item.url)) {
+      seen.add(item.url);
+      combined.push(item);
     }
   }
-  return [];
+  return { banjir, traffic, udara, combined };
 }
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
@@ -251,12 +292,17 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     ? ` (koordinat ${lat.toFixed(4)}, ${lon.toFixed(4)})`
     : "";
 
-  const prompt = `Cari laporan berita terkini, info BPBD, atau laporan warga hari ini (${todayStr}) mengenai banjir, genangan air, luapan sungai, atau cuaca ekstrem di wilayah: "${locationName}"${coordInfo}, Indonesia.
+  const prompt = `Cari laporan berita dan informasi terkini hari ini (${todayStr}) di wilayah: "${locationName}"${coordInfo}, Indonesia secara SEIMBANG untuk 3 topik berikut:
+- Banjir, genangan air, atau peringatan cuaca ekstrem (BMKG/BPBD)
+- Lalu lintas, kemacetan, penutupan jalan, atau rekayasa arus
+- Kualitas udara, polusi, atau status ISPU/PM2.5
 
-Berikan ringkasan dalam Bahasa Indonesia yang faktual, ringkas, dan tepat dalam TEPAT 3 poin bernomor berikut:
-1. Status Terkini: (jelaskan apakah ada laporan banjir/genangan hari ini atau kondisi terpantau aman/normal berdasarkan berita terbaru)
-2. Sumber & Waktu: (sebutkan sumber berita/instansi dan tanggal/waktu laporan terbaru yang ditemukan)
-3. Saran Rute & Mitigasi: (berikan saran praktis untuk warga/pengendara di area tersebut)`;
+Berikan ringkasan dalam Bahasa Indonesia yang faktual, ringkas, dan tepat dalam TEPAT 5 poin bernomor berikut:
+1. Banjir & Cuaca: (ringkas status banjir/genangan/cuaca terkini atau nyatakan aman/tidak ada laporan terbaru)
+2. Lalu Lintas: (ringkas info kemacetan, rekayasa lalu lintas, atau kondisi jalan terkini; nyatakan normal bila tidak ada gangguan)
+3. Kualitas Udara: (ringkas info kualitas udara, polusi, atau ISPU terkini untuk area tersebut)
+4. Sumber & Waktu: (sebutkan sumber berita/instansi dan tanggal/waktu laporan terbaru yang ditemukan)
+5. Saran Rute & Mitigasi: (berikan saran praktis gabungan untuk warga dan pengendara)`;
 
   try {
     let outputText = "";
@@ -298,7 +344,7 @@ Berikan ringkasan dalam Bahasa Indonesia yang faktual, ringkas, dan tepat dalam 
     try {
       const grounded = await invokeChain(
         prompt,
-        "Anda adalah asisten informasi kebencanaan banjir Indonesia yang akurat dan ringkas. Selalu gunakan pencarian web untuk memeriksa berita terbaru hari ini. Jangan mengarang peristiwa banjir jika tidak ditemukan di berita terbaru; nyatakan dengan jelas jika tidak ada laporan banjir terbaru hari ini.",
+        "Anda adalah asisten pemantauan perkotaan Indonesia yang menyeimbangkan informasi banjir/cuaca, lalu lintas (traffic), dan kualitas udara (ISPU). Selalu gunakan pencarian web untuk memeriksa berita terbaru hari ini. Jangan mengarang kejadian jika tidak ditemukan; nyatakan dengan jelas bila tidak ada laporan terbaru.",
         true
       );
       modelUsed = grounded.model;
@@ -325,8 +371,8 @@ Berikan ringkasan dalam Bahasa Indonesia yang faktual, ringkas, dan tepat dalam 
     } catch (searchErr) {
       if (isInvalidApiKeyError(searchErr)) throw searchErr;
 
-      const rssItems = await fetchIndonesianFloodNewsRss(locationName);
-      for (const item of rssItems) {
+      const rss = await fetchIndonesianBalancedNewsRss(locationName);
+      for (const item of rss.combined) {
         if (!sourcesMap.has(item.url)) {
           sourcesMap.set(item.url, {
             url: item.url,
@@ -335,30 +381,37 @@ Berikan ringkasan dalam Bahasa Indonesia yang faktual, ringkas, dan tepat dalam 
         }
       }
 
-      const rssContext =
-        rssItems.length > 0
-          ? rssItems
+      const fmtList = (items: RssNewsItem[], emptyLabel: string) =>
+        items.length > 0
+          ? items
               .map(
                 (it, idx) =>
-                  `${idx + 1}. "${it.title}" — ${it.source} (${it.pubDate || "Terbaru"})`
+                  `  ${idx + 1}. "${it.title}" — ${it.source} (${it.pubDate || "Terbaru"})`
               )
               .join("\n")
-          : "Tidak ditemukan berita banjir terbaru di indeks Google Berita Indonesia untuk wilayah tersebut.";
+          : `  (${emptyLabel})`;
 
       const synthesisPrompt = `Tanggal hari ini: ${todayStr}
 Wilayah yang dicek: "${locationName}"${coordInfo}
 
 Hasil indeks berita terkini (Google Berita Indonesia):
-${rssContext}
+[Banjir & Cuaca]
+${fmtList(rss.banjir, "Tidak ditemukan berita banjir terbaru untuk wilayah ini")}
+[Lalu Lintas / Traffic]
+${fmtList(rss.traffic, "Tidak ditemukan berita kemacetan/rekayasa terbaru untuk wilayah ini")}
+[Kualitas Udara / ISPU]
+${fmtList(rss.udara, "Tidak ditemukan berita kualitas udara/polusi terbaru untuk wilayah ini")}
 
-Berdasarkan hasil berita di atas, rangkum dalam Bahasa Indonesia yang faktual dan ringkas menjadi TEPAT 3 poin bernomor berikut (jangan mengarang kejadian di luar sumber di atas):
-1. Status Terkini: (ringkas apakah berita di atas melaporkan banjir/genangan terbaru di sekitar ${locationName} atau hanya informasi kewaspadaan/normal)
-2. Sumber & Waktu: (sebutkan sumber media/instansi dan tanggal terbit dari berita di atas)
-3. Saran Rute & Mitigasi: (berikan saran praktis untuk warga dan pengendara di wilayah ${locationName})`;
+Berdasarkan hasil berita di atas, rangkum secara faktual, seimbang, dan ringkas dalam Bahasa Indonesia menjadi TEPAT 5 poin bernomor berikut (jangan mengarang kejadian di luar sumber di atas):
+1. Banjir & Cuaca: (ringkas temuan banjir/genangan/cuaca sekitar ${locationName})
+2. Lalu Lintas: (ringkas temuan kemacetan/rekayasa lalu lintas sekitar ${locationName})
+3. Kualitas Udara: (ringkas temuan kualitas udara/ISPU/polusi sekitar ${locationName})
+4. Sumber & Waktu: (sebutkan sumber media/instansi dan tanggal terbit dari berita di atas)
+5. Saran Rute & Mitigasi: (berikan saran praktis gabungan untuk warga dan pengendara di wilayah ${locationName})`;
 
       const synthesized = await invokeChain(
         synthesisPrompt,
-        "Anda adalah asisten informasi kebencanaan banjir Indonesia yang faktual, ringkas, dan hanya menyimpulkan berdasarkan data berita yang diberikan.",
+        "Anda adalah asisten informasi perkotaan Indonesia (banjir, lalu lintas, kualitas udara) yang faktual, ringkas, dan hanya menyimpulkan berdasarkan data berita yang diberikan.",
         false
       );
       modelUsed = synthesized.model;

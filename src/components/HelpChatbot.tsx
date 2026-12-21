@@ -13,21 +13,26 @@ interface HelpChatbotProps {
     inaRiskLabel: string;
     reportCount: number;
     radiusKm: number;
+    trafficStatus?: string;
+    trafficSpeedKmh?: number;
+    ispuValue?: number;
+    ispuCategory?: string;
+    pm25?: number;
     isDemoMode: boolean;
   };
 }
 
 const STARTER_QUESTIONS = [
+  "Arti warna layer Traffic TomTom?",
+  "Skala kategori ISPU Indonesia (KLH)?",
   "Cara membaca indeks inaRISK?",
-  "Beda inaRISK dan PetaBencana.id?",
-  "Batas aman genangan untuk kendaraan?",
-  "Nomor darurat banjir di Indonesia?",
+  "Tips berkendara saat hujan & macet?",
 ];
 
 const INITIAL_MESSAGE: ChatMessage = {
   id: "welcome",
   role: "assistant",
-  text: "Halo! Saya Asisten CekBanjir ID. Anda bisa menanyakan cara menggunakan peta, arti indeks kerawanan banjir, keselamatan transportasi saat genangan, atau pertanyaan umum lainnya.",
+  text: "Halo! Saya Asisten CekBanjir ID. Anda bisa menanyakan kondisi banjir & inaRISK, lalu lintas (Traffic TomTom), kualitas udara (ISPU KLH), fitur peta, atau informasi umum lainnya.",
 };
 
 export default function HelpChatbot({ context }: HelpChatbotProps) {
@@ -130,7 +135,7 @@ export default function HelpChatbot({ context }: HelpChatbotProps) {
                 Bantuan &amp; Informasi AI
               </div>
               <div className="text-[11px] text-slate-300 truncate">
-                Tanya fitur peta, data banjir, atau pertanyaan umum
+                Tanya banjir, traffic, kualitas udara &amp; info umum
               </div>
             </div>
             <div className="flex items-center gap-1 shrink-0">

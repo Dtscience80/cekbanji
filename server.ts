@@ -39,6 +39,18 @@ const airQualityCache = new Map<
     updatedAt: string;
   }>
 >();
+const trafficFlowCache = new Map<
+  string,
+  CacheEntry<{
+    currentSpeed: number;
+    freeFlowSpeed: number;
+    currentTravelTime: number | null;
+    freeFlowTravelTime: number | null;
+    confidence: number | null;
+    roadClosure: boolean;
+    updatedAt: string;
+  }>
+>();
 let risikoLayerCooldownUntil = 0;
 
 function getGeminiClient(): GoogleGenAI | null {
@@ -73,6 +85,9 @@ function isSafeHttpUrl(rawUrl: string): boolean {
 }
 
 interface ParsedAiSummary {
+  banjir?: string;
+  traffic?: string;
+  udara?: string;
   statusTerkini: string;
   sumberWaktu: string;
   saranMitigasi: string;
@@ -81,6 +96,45 @@ interface ParsedAiSummary {
 
 function parseThreePoints(text: string): ParsedAiSummary {
   const clean = text.trim();
+  const stripMarkdown = (s: string) =>
+    s
+      .replace(/\*\*/g, "")
+      .replace(/^\s*[-•]\s*/gm, "")
+      .trim();
+
+  // Balanced 5-point format: Banjir, Lalu Lintas, Kualitas Udara, Sumber & Waktu, Saran Rute & Mitigasi
+  const banjirMatch = clean.match(
+    /(?:^|\n)\s*(?:1\.|\*\*1\.|\*|-)?\s*\*?\*?Banjir\s*(?:&|\/|dan)?\s*(?:Cuaca)?\*?\*?\s*[:\-–]\s*([\s\S]*?)(?=(?:\n\s*(?:2\.|\*\*2\.|\*|-)?\s*\*?\*?(?:Lalu Lintas|Traffic)|$))/i
+  );
+  const trafficMatch = clean.match(
+    /(?:^|\n)\s*(?:2\.|\*\*2\.|\*|-)?\s*\*?\*?(?:Lalu Lintas|Traffic)(?:\s*\([^)]*\))?\*?\*?\s*[:\-–]\s*([\s\S]*?)(?=(?:\n\s*(?:3\.|\*\*3\.|\*|-)?\s*\*?\*?(?:Kualitas Udara|Udara|ISPU)|$))/i
+  );
+  const udaraMatch = clean.match(
+    /(?:^|\n)\s*(?:3\.|\*\*3\.|\*|-)?\s*\*?\*?(?:Kualitas Udara|Udara)(?:\s*\([^)]*\))?\*?\*?\s*[:\-–]\s*([\s\S]*?)(?=(?:\n\s*(?:4\.|\*\*4\.|\*|-)?\s*\*?\*?Sumber|$))/i
+  );
+  const sumberBalancedMatch = clean.match(
+    /(?:^|\n)\s*(?:4\.|\*\*4\.|\*|-)?\s*\*?\*?Sumber\s*(?:&|\/|dan)?\s*Waktu\*?\*?\s*[:\-–]\s*([\s\S]*?)(?=(?:\n\s*(?:5\.|\*\*5\.|\*|-)?\s*\*?\*?Saran|$))/i
+  );
+  const saranBalancedMatch = clean.match(
+    /(?:^|\n)\s*(?:5\.|\*\*5\.|\*|-)?\s*\*?\*?Saran\s*(?:Rute)?\s*(?:&|\/|dan)?\s*Mitigasi\*?\*?\s*[:\-–]\s*([\s\S]*)$/i
+  );
+
+  if (banjirMatch || trafficMatch || udaraMatch) {
+    const banjir = banjirMatch ? stripMarkdown(banjirMatch[1]) : "";
+    const traffic = trafficMatch ? stripMarkdown(trafficMatch[1]) : "";
+    const udara = udaraMatch ? stripMarkdown(udaraMatch[1]) : "";
+    return {
+      banjir,
+      traffic,
+      udara,
+      statusTerkini: [banjir, traffic, udara].filter(Boolean).join(" "),
+      sumberWaktu: sumberBalancedMatch ? stripMarkdown(sumberBalancedMatch[1]) : "",
+      saranMitigasi: saranBalancedMatch ? stripMarkdown(saranBalancedMatch[1]) : "",
+      rawText: clean,
+    };
+  }
+
+  // Fallback legacy 3-point format
   const statusMatch = clean.match(
     /(?:^|\n)\s*(?:1\.|\*\*1\.|\*|-)?\s*\*?\*?Status Terkini\*?\*?\s*[:\-–]\s*([\s\S]*?)(?=(?:\n\s*(?:2\.|\*\*2\.|\*|-)?\s*\*?\*?Sumber|$))/i
   );
@@ -90,12 +144,6 @@ function parseThreePoints(text: string): ParsedAiSummary {
   const saranMatch = clean.match(
     /(?:^|\n)\s*(?:3\.|\*\*3\.|\*|-)?\s*\*?\*?Saran\s*(?:Rute)?\s*(?:&|\/|dan)?\s*Mitigasi\*?\*?\s*[:\-–]\s*([\s\S]*)$/i
   );
-
-  const stripMarkdown = (s: string) =>
-    s
-      .replace(/\*\*/g, "")
-      .replace(/^\s*[-•]\s*/gm, "")
-      .trim();
 
   return {
     statusTerkini: statusMatch ? stripMarkdown(statusMatch[1]) : "",
@@ -177,7 +225,7 @@ function decodeXmlEntities(str: string): string {
     .trim();
 }
 
-function buildNewsSearchQueries(locationName: string): string[] {
+function extractRegionLabel(locationName: string): string {
   const parts = locationName
     .split(",")
     .map((p) =>
@@ -190,22 +238,22 @@ function buildNewsSearchQueries(locationName: string): string[] {
     )
     .filter(Boolean);
 
-  const queries: string[] = [];
   if (parts.length >= 2) {
-    const areaPart = parts.slice(-3, -1).join(" ") || parts.slice(0, 2).join(" ");
-    if (areaPart) queries.push(`banjir ${areaPart}`);
+    return parts[parts.length - 2] || parts[0];
   }
-  const primaryRegion = parts.length >= 2 ? parts[parts.length - 2] : parts[0];
-  if (primaryRegion) {
-    queries.push(`banjir ${primaryRegion}`);
-  }
-  if (parts[0] && parts[0] !== primaryRegion) {
-    queries.push(`banjir ${parts[0]}`);
-  }
-  return Array.from(new Set(queries)).slice(0, 2);
+  return parts[0] || locationName.trim();
 }
 
-async function fetchGoogleNewsRss(query: string): Promise<RssNewsItem[]> {
+function buildNewsSearchQueries(locationName: string): string[] {
+  const region = extractRegionLabel(locationName);
+  return [
+    `banjir ${region}`,
+    `("lalu lintas" OR macet OR rekayasa) ${region}`,
+    `("kualitas udara" OR polusi OR ISPU) ${region}`,
+  ];
+}
+
+async function fetchGoogleNewsRss(query: string, limit = 3): Promise<RssNewsItem[]> {
   const rssUrl = new URL("https://news.google.com/rss/search");
   rssUrl.searchParams.set("q", query);
   rssUrl.searchParams.set("hl", "id");
@@ -239,22 +287,39 @@ async function fetchGoogleNewsRss(query: string): Promise<RssNewsItem[]> {
     if (title && url && isSafeHttpUrl(url)) {
       items.push({ title, url, pubDate, source });
     }
-    if (items.length >= 5) break;
+    if (items.length >= limit) break;
   }
   return items;
 }
 
-async function fetchIndonesianFloodNewsRss(locationName: string): Promise<RssNewsItem[]> {
-  const queries = buildNewsSearchQueries(locationName);
-  for (const q of queries) {
-    try {
-      const items = await fetchGoogleNewsRss(q);
-      if (items.length > 0) return items;
-    } catch {
-      // Coba query wilayah yang lebih luas
+async function fetchIndonesianBalancedNewsRss(
+  locationName: string
+): Promise<{
+  banjir: RssNewsItem[];
+  traffic: RssNewsItem[];
+  udara: RssNewsItem[];
+  combined: RssNewsItem[];
+}> {
+  const [banjirQ, trafficQ, udaraQ] = buildNewsSearchQueries(locationName);
+  const [banjirRes, trafficRes, udaraRes] = await Promise.allSettled([
+    fetchGoogleNewsRss(banjirQ, 2),
+    fetchGoogleNewsRss(trafficQ, 2),
+    fetchGoogleNewsRss(udaraQ, 2),
+  ]);
+
+  const banjir = banjirRes.status === "fulfilled" ? banjirRes.value : [];
+  const traffic = trafficRes.status === "fulfilled" ? trafficRes.value : [];
+  const udara = udaraRes.status === "fulfilled" ? udaraRes.value : [];
+
+  const seen = new Set<string>();
+  const combined: RssNewsItem[] = [];
+  for (const item of [...banjir, ...traffic, ...udara]) {
+    if (!seen.has(item.url)) {
+      seen.add(item.url);
+      combined.push(item);
     }
   }
-  return [];
+  return { banjir, traffic, udara, combined };
 }
 
 async function startServer() {
@@ -690,6 +755,125 @@ async function startServer() {
     }
   });
 
+  // Server-side proxy for TomTom Traffic Flow Segment Data API (speed & status at coordinate)
+  app.get("/api/traffic-flow", async (req, res) => {
+    const lat = Number(req.query.lat);
+    const lon = Number(req.query.lon);
+
+    if (!isValidCoordinate(lat, lon)) {
+      res.status(400).json({ ok: false, error: "Koordinat tidak valid." });
+      return;
+    }
+
+    const apiKey = process.env.TOMTOM_API_KEY?.trim();
+    if (!apiKey) {
+      res.status(200).json({
+        ok: false,
+        unavailable: true,
+        error:
+          "Kunci TOMTOM_API_KEY belum dikonfigurasi di server. Tambahkan di Settings > Secrets untuk mengaktifkan data kecepatan lalu lintas.",
+      });
+      return;
+    }
+
+    const cacheKey = `${lat.toFixed(4)},${lon.toFixed(4)}`;
+    const now = Date.now();
+    const cached = trafficFlowCache.get(cacheKey);
+    if (cached && cached.expiresAt > now) {
+      res.setHeader("Cache-Control", "public, max-age=60");
+      res.status(200).json({
+        ok: true,
+        ...cached.data,
+        cached: true,
+      });
+      return;
+    }
+
+    try {
+      const targetUrl = new URL(
+        "https://api.tomtom.com/traffic/services/4/flowSegmentData/relative0/10/json"
+      );
+      targetUrl.searchParams.set("point", `${lat},${lon}`);
+      targetUrl.searchParams.set("unit", "KMPH");
+      targetUrl.searchParams.set("key", apiKey);
+
+      const response = await fetch(targetUrl.toString(), {
+        signal: AbortSignal.timeout(7000),
+        headers: { Accept: "application/json" },
+      });
+
+      if (!response.ok) {
+        res.status(200).json({
+          ok: false,
+          unavailable: true,
+          error: "Data kecepatan lalu lintas TomTom sedang tidak dapat diakses.",
+        });
+        return;
+      }
+
+      const data = (await response.json()) as {
+        flowSegmentData?: {
+          currentSpeed?: number;
+          freeFlowSpeed?: number;
+          currentTravelTime?: number;
+          freeFlowTravelTime?: number;
+          confidence?: number;
+          roadClosure?: boolean;
+        };
+      };
+
+      const seg = data.flowSegmentData;
+      const currentSpeed = Number(seg?.currentSpeed);
+      const freeFlowSpeed = Number(seg?.freeFlowSpeed);
+
+      if (!Number.isFinite(currentSpeed) || !Number.isFinite(freeFlowSpeed)) {
+        res.status(200).json({
+          ok: false,
+          unavailable: true,
+          error: "Data kecepatan lalu lintas belum tersedia untuk titik koordinat ini.",
+        });
+        return;
+      }
+
+      const record = {
+        currentSpeed,
+        freeFlowSpeed,
+        currentTravelTime: Number.isFinite(Number(seg?.currentTravelTime))
+          ? Number(seg?.currentTravelTime)
+          : null,
+        freeFlowTravelTime: Number.isFinite(Number(seg?.freeFlowTravelTime))
+          ? Number(seg?.freeFlowTravelTime)
+          : null,
+        confidence: Number.isFinite(Number(seg?.confidence))
+          ? Number(seg?.confidence)
+          : null,
+        roadClosure: Boolean(seg?.roadClosure),
+        updatedAt: new Date().toISOString(),
+      };
+
+      if (trafficFlowCache.size > 500) {
+        trafficFlowCache.clear();
+      }
+      trafficFlowCache.set(cacheKey, {
+        data: record,
+        expiresAt: now + 60 * 1000,
+      });
+
+      res.setHeader("Cache-Control", "public, max-age=60");
+      res.status(200).json({
+        ok: true,
+        ...record,
+        cached: false,
+      });
+    } catch {
+      res.status(200).json({
+        ok: false,
+        unavailable: true,
+        error: "Koneksi ke layanan kecepatan lalu lintas TomTom melebihi batas waktu.",
+      });
+    }
+  });
+
   // Gemini AI + Google Search Grounding for live flood news check
   app.post("/api/cek-berita-ai", async (req, res) => {
     const locationName =
@@ -741,12 +925,17 @@ async function startServer() {
       ? ` (koordinat ${lat.toFixed(4)}, ${lon.toFixed(4)})`
       : "";
 
-    const prompt = `Cari laporan berita terkini, info BPBD, atau laporan warga hari ini (${todayStr}) mengenai banjir, genangan air, luapan sungai, atau cuaca ekstrem di wilayah: "${locationName}"${coordInfo}, Indonesia.
+    const prompt = `Cari laporan berita dan informasi terkini hari ini (${todayStr}) di wilayah: "${locationName}"${coordInfo}, Indonesia secara SEIMBANG untuk 3 topik berikut:
+- Banjir, genangan air, atau peringatan cuaca ekstrem (BMKG/BPBD)
+- Lalu lintas, kemacetan, penutupan jalan, atau rekayasa arus
+- Kualitas udara, polusi, atau status ISPU/PM2.5
 
-Berikan ringkasan dalam Bahasa Indonesia yang faktual, ringkas, dan tepat dalam TEPAT 3 poin bernomor berikut:
-1. Status Terkini: (jelaskan apakah ada laporan banjir/genangan hari ini atau kondisi terpantau aman/normal berdasarkan berita terbaru)
-2. Sumber & Waktu: (sebutkan sumber berita/instansi dan tanggal/waktu laporan terbaru yang ditemukan)
-3. Saran Rute & Mitigasi: (berikan saran praktis untuk warga/pengendara di area tersebut)`;
+Berikan ringkasan dalam Bahasa Indonesia yang faktual, ringkas, dan tepat dalam TEPAT 5 poin bernomor berikut:
+1. Banjir & Cuaca: (ringkas status banjir/genangan/cuaca terkini atau nyatakan aman/tidak ada laporan terbaru)
+2. Lalu Lintas: (ringkas info kemacetan, rekayasa lalu lintas, atau kondisi jalan terkini; nyatakan normal bila tidak ada gangguan)
+3. Kualitas Udara: (ringkas info kualitas udara, polusi, atau ISPU terkini untuk area tersebut)
+4. Sumber & Waktu: (sebutkan sumber berita/instansi dan tanggal/waktu laporan terbaru yang ditemukan)
+5. Saran Rute & Mitigasi: (berikan saran praktis gabungan untuk warga dan pengendara)`;
 
     try {
       let outputText = "";
@@ -762,7 +951,7 @@ Berikan ringkasan dalam Bahasa Indonesia yang faktual, ringkas, dan tepat dalam 
                 model,
                 input: prompt,
                 system_instruction:
-                  "Anda adalah asisten informasi kebencanaan banjir Indonesia yang akurat dan ringkas. Selalu gunakan pencarian web untuk memeriksa berita terbaru hari ini. Jangan mengarang peristiwa banjir jika tidak ditemukan di berita terbaru; nyatakan dengan jelas jika tidak ada laporan banjir terbaru hari ini.",
+                  "Anda adalah asisten pemantauan perkotaan Indonesia yang menyeimbangkan informasi banjir/cuaca, lalu lintas (traffic), dan kualitas udara (ISPU). Selalu gunakan pencarian web untuk memeriksa berita terbaru hari ini. Jangan mengarang kejadian jika tidak ditemukan; nyatakan dengan jelas bila tidak ada laporan terbaru.",
                 tools: [{ type: "google_search" }],
                 store: false,
               },
@@ -794,9 +983,9 @@ Berikan ringkasan dalam Bahasa Indonesia yang faktual, ringkas, dan tepat dalam 
         if (isInvalidApiKeyError(searchErr)) {
           throw searchErr;
         }
-        // Fallback ke Google News Indonesia RSS langsung + rangkuman Gemini Flash Lite
-        const rssItems = await fetchIndonesianFloodNewsRss(locationName);
-        for (const item of rssItems) {
+        // Fallback ke Google News Indonesia RSS untuk 3 topik sekaligus + rangkuman Gemini Flash Lite
+        const rss = await fetchIndonesianBalancedNewsRss(locationName);
+        for (const item of rss.combined) {
           if (!sourcesMap.has(item.url)) {
             sourcesMap.set(item.url, {
               url: item.url,
@@ -805,26 +994,33 @@ Berikan ringkasan dalam Bahasa Indonesia yang faktual, ringkas, dan tepat dalam 
           }
         }
 
-        const rssContext =
-          rssItems.length > 0
-            ? rssItems
+        const fmtList = (items: RssNewsItem[], emptyLabel: string) =>
+          items.length > 0
+            ? items
                 .map(
                   (it, idx) =>
-                    `${idx + 1}. "${it.title}" — ${it.source} (${it.pubDate || "Terbaru"})`
+                    `  ${idx + 1}. "${it.title}" — ${it.source} (${it.pubDate || "Terbaru"})`
                 )
                 .join("\n")
-            : "Tidak ditemukan berita banjir terbaru di indeks Google Berita Indonesia untuk wilayah tersebut.";
+            : `  (${emptyLabel})`;
 
         const synthesisPrompt = `Tanggal hari ini: ${todayStr}
 Wilayah yang dicek: "${locationName}"${coordInfo}
 
 Hasil indeks berita terkini (Google Berita Indonesia):
-${rssContext}
+[Banjir & Cuaca]
+${fmtList(rss.banjir, "Tidak ditemukan berita banjir terbaru untuk wilayah ini")}
+[Lalu Lintas / Traffic]
+${fmtList(rss.traffic, "Tidak ditemukan berita kemacetan/rekayasa terbaru untuk wilayah ini")}
+[Kualitas Udara / ISPU]
+${fmtList(rss.udara, "Tidak ditemukan berita kualitas udara/polusi terbaru untuk wilayah ini")}
 
-Berdasarkan hasil berita di atas, rangkum dalam Bahasa Indonesia yang faktual dan ringkas menjadi TEPAT 3 poin bernomor berikut (jangan mengarang kejadian di luar sumber di atas):
-1. Status Terkini: (ringkas apakah berita di atas melaporkan banjir/genangan terbaru di sekitar ${locationName} atau hanya informasi kewaspadaan/normal)
-2. Sumber & Waktu: (sebutkan sumber media/instansi dan tanggal terbit dari berita di atas)
-3. Saran Rute & Mitigasi: (berikan saran praktis untuk warga dan pengendara di wilayah ${locationName})`;
+Berdasarkan hasil berita di atas, rangkum secara faktual, seimbang, dan ringkas dalam Bahasa Indonesia menjadi TEPAT 5 poin bernomor berikut (jangan mengarang kejadian di luar sumber di atas):
+1. Banjir & Cuaca: (ringkas temuan banjir/genangan/cuaca sekitar ${locationName})
+2. Lalu Lintas: (ringkas temuan kemacetan/rekayasa lalu lintas sekitar ${locationName})
+3. Kualitas Udara: (ringkas temuan kualitas udara/ISPU/polusi sekitar ${locationName})
+4. Sumber & Waktu: (sebutkan sumber media/instansi dan tanggal terbit dari berita di atas)
+5. Saran Rute & Mitigasi: (berikan saran praktis gabungan untuk warga dan pengendara di wilayah ${locationName})`;
 
         const synthesized = await runModelFallback(
           NEWS_MODEL_CHAIN,
@@ -834,7 +1030,7 @@ Berdasarkan hasil berita di atas, rangkum dalam Bahasa Indonesia yang faktual da
                 model,
                 input: synthesisPrompt,
                 system_instruction:
-                  "Anda adalah asisten informasi kebencanaan banjir Indonesia yang faktual, ringkas, dan hanya menyimpulkan berdasarkan data berita yang diberikan.",
+                  "Anda adalah asisten informasi perkotaan Indonesia (banjir, lalu lintas, kualitas udara) yang faktual, ringkas, dan hanya menyimpulkan berdasarkan data berita yang diberikan.",
                 store: false,
               },
               { maxRetries: 0, timeout: timeoutMs }
@@ -921,6 +1117,11 @@ Berdasarkan hasil berita di atas, rangkum dalam Bahasa Indonesia yang faktual da
           inaRiskLabel?: string;
           reportCount?: number;
           radiusKm?: number;
+          trafficStatus?: string;
+          trafficSpeedKmh?: number;
+          ispuValue?: number;
+          ispuCategory?: string;
+          pm25?: number;
           isDemoMode?: boolean;
         }
       | undefined;
@@ -932,6 +1133,24 @@ Berdasarkan hasil berita di atas, rangkum dalam Bahasa Indonesia yang faktual da
     if (context?.inaRiskLabel && typeof context.inaRiskLabel === "string") {
       contextLines.push(`Status inaRISK lokasi aktif: ${context.inaRiskLabel.slice(0, 80)}`);
     }
+    if (
+      typeof context?.trafficStatus === "string" &&
+      typeof context?.trafficSpeedKmh === "number"
+    ) {
+      contextLines.push(
+        `Lalu Lintas (TomTom) titik aktif: ${context.trafficStatus.slice(0, 40)} (${context.trafficSpeedKmh} km/jam)`
+      );
+    }
+    if (
+      typeof context?.ispuValue === "number" &&
+      typeof context?.ispuCategory === "string"
+    ) {
+      const pmPart =
+        typeof context.pm25 === "number" ? `, PM2.5 ${context.pm25.toFixed(1)} µg/m³` : "";
+      contextLines.push(
+        `Kualitas Udara (ISPU KLH) titik aktif: ${context.ispuValue} (${context.ispuCategory.slice(0, 40)}${pmPart})`
+      );
+    }
     if (typeof context?.reportCount === "number" && typeof context?.radiusKm === "number") {
       contextLines.push(
         `Laporan aktif PetaBencana terdekat: ${context.reportCount} laporan dalam radius ${context.radiusKm} km`
@@ -941,29 +1160,29 @@ Berdasarkan hasil berita di atas, rangkum dalam Bahasa Indonesia yang faktual da
       contextLines.push(`Mode Demo saat ini: ${context.isDemoMode ? "Aktif (Simulasi)" : "Nonaktif (Data Live)"}`);
     }
 
-    const systemInstruction = `Anda adalah Asisten Bantuan resmi untuk aplikasi web "CekBanjir ID" (dikembangkan untuk pemantauan kerawanan & genangan banjir di Indonesia).
+    const systemInstruction = `Anda adalah Asisten Bantuan resmi untuk aplikasi web "CekBanjir ID" (dikembangkan oleh Pusat Riset Teknologi Transportasi, BRIN untuk pemantauan terpadu banjir, lalu lintas, dan kualitas udara di Indonesia).
 
-Informasi Pembuat / PIC (Person in Charge) Web ini:
+Informasi Pembuat / PIC (Person in Charge) Web ini (jangan ditampilkan kecuali pengguna bertanya):
 - Pembuat & PIC resmi aplikasi CekBanjir ID adalah **Fitra Hidiyanto**, pegawai **Pusat Riset Teknologi Transportasi — BRIN (Badan Riset dan Inovasi Nasional)**.
 - Jika pengguna bertanya siapa pembuat, developer, pengembang, penanggung jawab, atau PIC web ini, sebutkan dengan jelas: **Fitra Hidiyanto (Pegawai Pusat Riset Teknologi Transportasi, BRIN)**.
 
 Pengetahuan lengkap tentang web CekBanjir ID:
-1. Pencarian Lokasi: Menggunakan Nominatim OpenStreetMap (khusus Indonesia), tombol "Gunakan Lokasi Saya" (GPS), 4 contoh cepat (Jl. Dayeuhkolot Bandung, Baleendah Kab. Bandung, Kemang Jakarta Selatan, Bekasi Utara), dan 5 riwayat pencarian terakhir di localStorage.
-2. Sumber Data Banjir:
-   - inaRISK BNPB: Kajian risiko/bahaya banjir historis jangka panjang (Aman/NoData, Rendah 0.01-0.33, Sedang 0.34-0.66, Tinggi >0.66). Tersedia tombol "Konek Server" untuk memaksa koneksi ulang ke semua endpoint BNPB sekaligus (melewati cache) serta fallback langsung dari browser, dan tombol "Unduh JSON" untuk mengunduh data titik tersebut.
-   - PetaBencana.id: Laporan genangan aktif real-time 72 jam terakhir dari warga/instansi, disaring dengan rumus jarak Haversine dalam radius 2 km, 5 km, atau 10 km.
-   - Info & Berita Banjir Hari Ini (AI): Ringkasan berita harian terkini yang otomatis dimuat untuk wilayah yang sedang dicek menggunakan pencarian web terverifikasi.
-3. Peta Interaktif (Leaflet.js): Mendukung overlay peta risiko inaRISK BNPB dengan slider transparansi 0-100%, tombol muat ulang layer, pengalih basemap (Peta Jalan OSM vs Citra Satelit Esri), penanda laporan aktif, serta panel kiri yang bisa di-minimize/dimunculkan untuk tampilan peta layar penuh.
-4. Informasi Darurat & Keselamatan: Kontak darurat BNPB (117), BASARNAS (115), Layanan Darurat (112), PLN (123), Ambulans (119), Polri (110), panduan sebelum/saat/sesudah banjir, serta keselamatan berkendara/transportasi saat genangan.
-5. Mode Demo: Simulasi data realistis untuk uji coba UI atau presentasi tanpa bergantung pada kondisi jaringan lapangan.
+1. Pencarian Lokasi: Menggunakan Nominatim OpenStreetMap (khusus Indonesia), tombol "Gunakan Lokasi Saya" (GPS), pin hijau/merah yang bisa digeser manual di peta, tombol "Pilih Titik Peta", contoh lokasi cepat, dan riwayat pencarian terakhir di localStorage.
+2. Tiga Pilar Informasi Real-Time:
+   - Banjir (inaRISK BNPB & PetaBencana.id): Risiko historis jangka panjang (Aman/NoData, Rendah 0.01-0.33, Sedang 0.34-0.66, Tinggi >0.66) + laporan genangan aktif 72 jam dalam radius 2/5/10 km.
+   - Lalu Lintas / Traffic (TomTom): Layer peta lalu lintas real-time (Hijau = Lancar, Kuning = Padat, Merah = Macet) + status & kecepatan (km/jam) di titik lokasi.
+   - Kualitas Udara & ISPU (OpenWeatherMap / KLH): Nilai PM2.5 dikonversi ke ISPU Indonesia (0-15.5 Baik/Hijau, 15.6-55.4 Sedang/Biru, 55.5-150.4 Tidak Sehat/Kuning, 150.5-250.4 Sangat Tidak Sehat/Merah, >250.4 Berbahaya/Hitam).
+3. Info Harian AI: Ringkasan berita harian terpadu untuk Banjir & Cuaca, Lalu Lintas (Traffic), dan Kualitas Udara (ISPU) di wilayah sekitar titik lokasi.
+4. Peta Interaktif (Leaflet.js): Overlay inaRISK dengan slider transparansi (default 35%), layer Traffic TomTom independen, pengalih basemap (Peta Jalan vs Satelit), serta panel samping & panel kontrol yang bisa di-minimize/expand.
+5. Mode Demo: Simulasi data realistis untuk uji coba UI atau presentasi.
 
 Konteks sesi pengguna saat ini:
 ${contextLines.length > 0 ? contextLines.join("\n") : "Belum ada konteks tambahan."}
 
 Aturan menjawab:
 - Jawab dalam Bahasa Indonesia yang ramah, jelas, akurat, dan ringkas.
-- Anda juga boleh menjawab pertanyaan umum di luar aplikasi (seperti keselamatan transportasi saat banjir, drainase, cuaca, atau topik pengetahuan umum lainnya) secara informatif.
-- Jangan mengarang angka atau status banjir lapangan yang tidak ada di konteks.`;
+- Anda juga boleh menjawab pertanyaan umum di luar aplikasi (seperti keselamatan transportasi saat banjir/macet, kualitas udara, drainase, cuaca, atau topik pengetahuan umum lainnya) secara informatif.
+- Jangan mengarang angka atau status lapangan yang tidak ada di konteks.`;
 
     const turnSteps: Array<
       | { type: "user_input"; content: Array<{ type: "text"; text: string }> }

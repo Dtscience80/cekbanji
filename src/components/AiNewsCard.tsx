@@ -1,4 +1,4 @@
-import { ExternalLink, Newspaper, RefreshCw } from "lucide-react";
+import { Car, ExternalLink, Newspaper, RefreshCw, Waves, Wind } from "lucide-react";
 import type { AiNewsResult } from "../types/flood";
 import { formatRelativeTimeId } from "../utils/geo";
 
@@ -17,8 +17,12 @@ export default function AiNewsCard({
   error,
   onCheckNews,
 }: AiNewsCardProps) {
-  const hasStructuredPoints =
+  const hasBalancedTopics =
+    result && (result.summary.banjir || result.summary.traffic || result.summary.udara);
+
+  const hasLegacyPoints =
     result &&
+    !hasBalancedTopics &&
     (result.summary.statusTerkini ||
       result.summary.sumberWaktu ||
       result.summary.saranMitigasi);
@@ -32,7 +36,7 @@ export default function AiNewsCard({
           </div>
           <h2 className="text-sm font-bold text-slate-900 mt-0.5 flex items-center gap-1.5">
             <Newspaper className="w-4 h-4 text-sky-600 shrink-0" />
-            <span className="truncate">Info &amp; Berita Banjir Hari Ini</span>
+            <span className="truncate">Info Harian: Banjir, Traffic &amp; Udara</span>
           </h2>
         </div>
 
@@ -56,9 +60,10 @@ export default function AiNewsCard({
       {isLoading && (
         <div className="space-y-2.5 pt-1">
           <div className="text-xs text-slate-500">
-            Mengumpulkan info &amp; berita banjir terkini sekitar{" "}
+            Mengumpulkan info banjir, lalu lintas &amp; kualitas udara terkini sekitar{" "}
             <span className="font-semibold text-slate-700">{locationName}</span>...
           </div>
+          <div className="h-14 w-full bg-slate-100 rounded-lg animate-pulse" />
           <div className="h-14 w-full bg-slate-100 rounded-lg animate-pulse" />
           <div className="h-14 w-full bg-slate-100 rounded-lg animate-pulse" />
         </div>
@@ -77,7 +82,53 @@ export default function AiNewsCard({
             </span>
           </div>
 
-          {hasStructuredPoints ? (
+          {hasBalancedTopics ? (
+            <div className="space-y-2 text-xs leading-relaxed">
+              {result.summary.banjir && (
+                <div className="rounded-lg bg-sky-50/70 border border-sky-200/80 p-3">
+                  <div className="font-bold text-sky-950 mb-0.5 flex items-center gap-1.5">
+                    <Waves className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                    <span>1. Banjir &amp; Cuaca</span>
+                  </div>
+                  <p className="text-slate-700">{result.summary.banjir}</p>
+                </div>
+              )}
+              {result.summary.traffic && (
+                <div className="rounded-lg bg-amber-50/70 border border-amber-200/80 p-3">
+                  <div className="font-bold text-amber-950 mb-0.5 flex items-center gap-1.5">
+                    <Car className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                    <span>2. Lalu Lintas (Traffic)</span>
+                  </div>
+                  <p className="text-slate-700">{result.summary.traffic}</p>
+                </div>
+              )}
+              {result.summary.udara && (
+                <div className="rounded-lg bg-emerald-50/70 border border-emerald-200/80 p-3">
+                  <div className="font-bold text-emerald-950 mb-0.5 flex items-center gap-1.5">
+                    <Wind className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span>3. Kualitas Udara (ISPU)</span>
+                  </div>
+                  <p className="text-slate-700">{result.summary.udara}</p>
+                </div>
+              )}
+              {result.summary.sumberWaktu && (
+                <div className="rounded-lg bg-slate-50 border border-slate-200/80 p-3">
+                  <div className="font-bold text-slate-900 mb-0.5">
+                    Sumber &amp; Waktu
+                  </div>
+                  <p className="text-slate-700">{result.summary.sumberWaktu}</p>
+                </div>
+              )}
+              {result.summary.saranMitigasi && (
+                <div className="rounded-lg bg-slate-50 border border-slate-200/80 p-3">
+                  <div className="font-bold text-slate-900 mb-0.5">
+                    Saran Rute &amp; Mitigasi
+                  </div>
+                  <p className="text-slate-700">{result.summary.saranMitigasi}</p>
+                </div>
+              )}
+            </div>
+          ) : hasLegacyPoints ? (
             <div className="space-y-2 text-xs leading-relaxed">
               {result.summary.statusTerkini && (
                 <div className="rounded-lg bg-slate-50 border border-slate-200/80 p-3">
