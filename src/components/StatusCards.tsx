@@ -9,8 +9,10 @@ import {
   RefreshCw,
   ShieldAlert,
   Waves,
+  Wind,
 } from "lucide-react";
 import type {
+  AirQualityResult,
   FloodReport,
   InaRiskResult,
   PetaBencanaResult,
@@ -22,6 +24,7 @@ interface StatusCardsProps {
   isLoadingData: boolean;
   isForcingInaRisk: boolean;
   inaRisk: InaRiskResult | null;
+  airQuality: AirQualityResult | null;
   petaBencana: PetaBencanaResult | null;
   radiusKm: RadiusKm;
   onChangeRadius: (radius: RadiusKm) => void;
@@ -79,6 +82,7 @@ export default function StatusCards({
   isLoadingData,
   isForcingInaRisk,
   inaRisk,
+  airQuality,
   petaBencana,
   radiusKm,
   onChangeRadius,
@@ -202,6 +206,125 @@ export default function StatusCards({
                 </button>
               )}
             </div>
+          </div>
+        )}
+      </div>
+
+      {/* KARTU 1B: KUALITAS UDARA & ISPU INDONESIA (KLH / OpenWeatherMap) */}
+      <div
+        className={`rounded-xl border p-4 transition-colors ${
+          isLoadingData || !airQuality
+            ? "bg-white border-slate-200"
+            : `${airQuality.bgClass} ${airQuality.borderClass}`
+        }`}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="space-y-0.5 min-w-0">
+            <div
+              className={`text-xs font-medium flex items-center gap-1.5 ${
+                !isLoadingData && airQuality?.category === "Berbahaya"
+                  ? "text-zinc-300"
+                  : "text-slate-500"
+              }`}
+            >
+              <Wind className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                Kualitas Udara &amp; ISPU (KLH)
+                {isDemoMode ? " · Simulasi" : ""}
+              </span>
+            </div>
+            {isLoadingData || !airQuality ? (
+              <div className="h-6 w-40 bg-slate-200 rounded animate-pulse mt-1" />
+            ) : airQuality.unavailable ? (
+              <h2 className="text-sm font-bold text-slate-800">
+                Data Udara Tidak Tersedia
+              </h2>
+            ) : (
+              <div className="flex items-baseline gap-2 flex-wrap pt-0.5">
+                <span
+                  className={`text-2xl font-extrabold tabular-nums leading-none ${airQuality.textClass}`}
+                >
+                  {airQuality.ispuValue}
+                </span>
+                <span
+                  className={`text-xs font-medium ${
+                    airQuality.category === "Berbahaya"
+                      ? "text-zinc-300"
+                      : "text-slate-600"
+                  }`}
+                >
+                  ISPU
+                </span>
+              </div>
+            )}
+          </div>
+
+          {!isLoadingData && airQuality && (
+            <span
+              className={`px-2.5 py-1 rounded-full text-[11px] font-bold tracking-wide whitespace-nowrap shrink-0 ${airQuality.badgeClass}`}
+            >
+              {airQuality.category}
+            </span>
+          )}
+        </div>
+
+        {isLoadingData || !airQuality ? (
+          <div className="mt-3 space-y-2">
+            <div className="h-3.5 w-full bg-slate-100 rounded animate-pulse" />
+            <div className="h-3.5 w-2/3 bg-slate-100 rounded animate-pulse" />
+          </div>
+        ) : airQuality.unavailable ? (
+          <p className="mt-2 text-xs text-slate-600 leading-relaxed">
+            {airQuality.errorMessage ||
+              "Data kualitas udara OpenWeatherMap belum tersedia saat ini. Fitur pemantauan banjir inaRISK tetap berjalan normal."}
+          </p>
+        ) : (
+          <div className="mt-2.5 space-y-2">
+            <div
+              className={`flex flex-wrap items-center gap-x-3 gap-y-1 text-xs ${
+                airQuality.category === "Berbahaya"
+                  ? "text-zinc-200"
+                  : "text-slate-700"
+              }`}
+            >
+              <span className="inline-flex items-center gap-1">
+                <span>PM2.5:</span>
+                <strong className="font-mono tabular-nums">
+                  {airQuality.pm25.toFixed(1)} µg/m³
+                </strong>
+              </span>
+              {airQuality.pm10 !== undefined && (
+                <>
+                  <span aria-hidden="true" className="opacity-50">
+                    ·
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span>PM10:</span>
+                    <strong className="font-mono tabular-nums">
+                      {airQuality.pm10.toFixed(1)} µg/m³
+                    </strong>
+                  </span>
+                </>
+              )}
+              {airQuality.cached && (
+                <>
+                  <span aria-hidden="true" className="opacity-50">
+                    ·
+                  </span>
+                  <span className="text-[11px] opacity-80">Cache 5 mnt</span>
+                </>
+              )}
+            </div>
+
+            <p
+              className={`text-xs leading-relaxed ${
+                airQuality.category === "Berbahaya"
+                  ? "text-zinc-300"
+                  : airQuality.textClass
+              }`}
+            >
+              {airQuality.healthAdvice}
+            </p>
           </div>
         )}
       </div>

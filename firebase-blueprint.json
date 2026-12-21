@@ -1,0 +1,120 @@
+{
+  "entities": {
+    "CameraReport": {
+      "title": "CameraReport",
+      "description": "Laporan foto lapangan ber-watermark beserta metadata lokasi, status risiko banjir inaRISK, kualitas udara ISPU/PM2.5, dan waktu perekaman.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID pemilik laporan.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "referenceId": {
+          "type": "string",
+          "description": "ID referensi konfigurasi Firebase pengguna.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "locationName": {
+          "type": "string",
+          "description": "Nama lokasi atau alamat singkat saat foto diambil.",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "lat": {
+          "type": "number",
+          "description": "Lintang geografis (latitude -90 sampai 90)."
+        },
+        "lon": {
+          "type": "number",
+          "description": "Bujur geografis (longitude -180 sampai 180)."
+        },
+        "inaRiskLabel": {
+          "type": "string",
+          "description": "Label status risiko banjir inaRISK BNPB.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "inaRiskLevel": {
+          "type": "string",
+          "description": "Kode tingkat risiko banjir.",
+          "enum": ["safe", "low", "medium", "high", "unavailable"]
+        },
+        "inaRiskRaw": {
+          "type": "string",
+          "description": "Nilai piksel mentah inaRISK BNPB.",
+          "maxLength": 40
+        },
+        "ispuValue": {
+          "type": "number",
+          "description": "Nilai indeks ISPU KLH Indonesia hasil konversi PM2.5."
+        },
+        "ispuCategory": {
+          "type": "string",
+          "description": "Kategori ISPU Indonesia (KLH).",
+          "enum": [
+            "Baik",
+            "Sedang",
+            "Tidak Sehat",
+            "Sangat Tidak Sehat",
+            "Berbahaya",
+            "Tidak Tersedia"
+          ]
+        },
+        "pm25": {
+          "type": "number",
+          "description": "Konsentrasi PM2.5 dalam mikrogram per meter kubik."
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "URL gambar terverifikasi (HTTPS) atau thumbnail JPEG terkompresi dalam format data URL.",
+          "minLength": 10,
+          "maxLength": 240000
+        },
+        "note": {
+          "type": "string",
+          "description": "Catatan singkat opsional dari pelapor.",
+          "maxLength": 400
+        },
+        "capturedAt": {
+          "type": "string",
+          "description": "Waktu pengambilan foto (ISO-8601).",
+          "minLength": 10,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp saat laporan disimpan."
+        }
+      },
+      "required": [
+        "ownerId",
+        "referenceId",
+        "locationName",
+        "lat",
+        "lon",
+        "inaRiskLabel",
+        "inaRiskLevel",
+        "ispuValue",
+        "ispuCategory",
+        "pm25",
+        "photoUrl",
+        "capturedAt",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/cameraReports/{reportId}": {
+      "schema": {
+        "$ref": "#/entities/CameraReport"
+      },
+      "description": "Koleksi riwayat foto laporan lapangan ber-watermark yang diisolasi per pemilik (ownerId == request.auth.uid)."
+    }
+  }
+}

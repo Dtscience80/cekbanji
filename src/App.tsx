@@ -16,12 +16,18 @@ import StatusCards from "./components/StatusCards";
 import { DEFAULT_LOCATION, getDemoDataForLocation } from "./data/demoData";
 import type {
   AiNewsResult,
+  AirQualityResult,
   FloodReport,
   InaRiskResult,
   PetaBencanaResult,
   RadiusKm,
   SearchLocation,
 } from "./types/flood";
+import {
+  convertPm25ToIspu,
+  createUnavailableAirQuality,
+  getDemoAirQuality,
+} from "./utils/airQuality";
 import {
   formatShortLocationName,
   interpretInaRiskValue,
@@ -61,6 +67,7 @@ export default function App() {
   const [isLoadingData, setIsLoadingData] = useState(true);
   const [isForcingInaRisk, setIsForcingInaRisk] = useState(false);
   const [inaRisk, setInaRisk] = useState<InaRiskResult | null>(null);
+  const [airQuality, setAirQuality] = useState<AirQualityResult | null>(null);
   const [allReports, setAllReports] = useState<FloodReport[]>([]);
   const [totalIndonesiaReports, setTotalIndonesiaReports] = useState(0);
   const [petaBencanaError, setPetaBencanaError] = useState<string | null>(null);
@@ -69,6 +76,7 @@ export default function App() {
   const [selectedReportId, setSelectedReportId] = useState<string | null>(null);
   const [showInaRiskLayer, setShowInaRiskLayer] = useState(true);
   const [inaRiskOpacity, setInaRiskOpacity] = useState(0.35);
+  const [showTrafficLayer, setShowTrafficLayer] = useState(false);
 
   const [isGpsLoading, setIsGpsLoading] = useState(false);
   const [gpsError, setGpsError] = useState<string | null>(null);
@@ -112,8 +120,10 @@ export default function App() {
 
       if (demoActive) {
         const demo = getDemoDataForLocation(loc.shortName, loc.lat, loc.lon);
+        const demoAir = getDemoAirQuality(loc.lat, loc.lon);
         if (fetchId !== activeFetchIdRef.current) return;
         setInaRisk(demo.inaRisk);
+        setAirQuality(demoAir);
         setAllReports(demo.reports);
         setTotalIndonesiaReports(demo.totalIndonesiaReports);
         setPetaBencanaError(null);
@@ -261,11 +271,57 @@ export default function App() {
         };
       })();
 
-      const [inaRes, pbRes] = await Promise.all([inaRiskPromise, petaBencanaPromise]);
+      const airQualityPromise = (async (): Promise<AirQualityResult> => {
+        try {
+          const res = await fetch(
+            `/api/air-quality?lat=${encodeURIComponent(loc.lat)}&lon=${encodeURIComponent(
+              loc.lon
+            )}`,
+            { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) }
+          );
+          if (res.ok) {
+            const json = (await res.json()) as {
+              ok: boolean;
+              pm2_5?: number;
+              pm10?: number | null;
+              owmAqi?: number | null;
+              updatedAt?: string;
+              cached?: boolean;
+              unavailable?: boolean;
+              error?: string;
+            };
+            if (json.ok && !json.unavailable && typeof json.pm2_5 === "number") {
+              return {
+                ...convertPm25ToIspu(json.pm2_5),
+                pm10: typeof json.pm10 === "number" ? json.pm10 : undefined,
+                owmAqi: typeof json.owmAqi === "number" ? json.owmAqi : undefined,
+                updatedAt: json.updatedAt,
+                cached: Boolean(json.cached),
+              };
+            }
+            return createUnavailableAirQuality(
+              json.error ||
+                "Data kualitas udara OpenWeatherMap belum tersedia untuk titik ini."
+            );
+          }
+        } catch {
+          // Tangani dengan pesan ramah di bawah
+        }
+        return createUnavailableAirQuality(
+          "Tidak dapat menghubungi layanan kualitas udara OpenWeatherMap saat ini. Pemantauan banjir tetap berjalan normal."
+        );
+      })();
+
+      const [inaRes, pbRes, aqRes] = await Promise.all([
+        inaRiskPromise,
+        petaBencanaPromise,
+        airQualityPromise,
+      ]);
 
       if (fetchId !== activeFetchIdRef.current) return;
 
       setInaRisk(inaRes);
+      setAirQuality(aqRes);
       setAllReports(pbRes.reports);
       setTotalIndonesiaReports(pbRes.total);
       setPetaBencanaError(pbRes.unavailable ? pbRes.errorMessage : null);
@@ -504,6 +560,10 @@ export default function App() {
         }).format(lastCheckedAt)
       : "-";
     const riskText = inaRisk ? inaRisk.label : "Belum tersedia";
+    const airText =
+      airQuality && !airQuality.unavailable
+        ? `ISPU ${airQuality.ispuValue} (${airQuality.category}) · PM2.5 ${airQuality.pm25.toFixed(1)} µg/m³`
+        : "Tidak tersedia";
     const reportText = petaBencanaError
       ? "Tidak tersedia"
       : `${filteredReports.length} laporan aktif (radius ${radiusKm} km)`;
@@ -512,6 +572,7 @@ export default function App() {
       `Info CekBanjir ID — ${currentLocation.shortName}`,
       `Koordinat: ${currentLocation.lat.toFixed(5)}, ${currentLocation.lon.toFixed(5)}`,
       `Kerawanan inaRISK: ${riskText}`,
+      `Kualitas Udara (ISPU KLH): ${airText}`,
       `Laporan Terdekat (PetaBencana.id): ${reportText}`,
       `Diperiksa: ${waktu} WIB${isDemoMode ? " (Simulasi Mode Demo)" : ""}`,
       `Kontak Darurat: BNPB 117 | BASARNAS 115 | Darurat 112 | PLN 123`,
@@ -525,6 +586,7 @@ export default function App() {
       // Abaikan jika izin clipboard dibatasi iframe
     }
   }, [
+    airQuality,
     currentLocation,
     filteredReports.length,
     inaRisk,
@@ -818,6 +880,7 @@ export default function App() {
                 isLoadingData={isLoadingData}
                 isForcingInaRisk={isForcingInaRisk}
                 inaRisk={inaRisk}
+                airQuality={airQuality}
                 petaBencana={petaBencanaResult}
                 radiusKm={radiusKm}
                 onChangeRadius={setRadiusKm}
@@ -890,6 +953,7 @@ export default function App() {
             location={currentLocation}
             radiusKm={radiusKm}
             inaRisk={inaRisk}
+            airQuality={airQuality}
             reports={filteredReports}
             selectedReportId={selectedReportId}
             onSelectReport={(id) => setSelectedReportId(id)}
@@ -898,6 +962,8 @@ export default function App() {
             onToggleInaRiskLayer={setShowInaRiskLayer}
             inaRiskOpacity={inaRiskOpacity}
             onChangeInaRiskOpacity={setInaRiskOpacity}
+            showTrafficLayer={showTrafficLayer}
+            onToggleTrafficLayer={setShowTrafficLayer}
           />
         </section>
       </main>
@@ -911,8 +977,8 @@ export default function App() {
           ·
         </span>
         <span>
-          Data Risiko: inaRISK BNPB | Laporan Real-Time: PetaBencana.id | Peta:
-          OpenStreetMap
+          Data Risiko: inaRISK BNPB | Laporan: PetaBencana.id | Lalu Lintas: TomTom |
+          Udara: OpenWeatherMap | Peta: OpenStreetMap
         </span>
         <span className="hidden sm:inline" aria-hidden="true">
           ·

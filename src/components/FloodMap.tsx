@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import {
   AlertCircle,
+  Car,
   ChevronDown,
   ChevronUp,
   Crosshair,
@@ -12,6 +13,7 @@ import {
   Satellite,
 } from "lucide-react";
 import type {
+  AirQualityResult,
   BasemapType,
   FloodReport,
   InaRiskResult,
@@ -24,6 +26,7 @@ interface FloodMapProps {
   location: SearchLocation;
   radiusKm: RadiusKm;
   inaRisk: InaRiskResult | null;
+  airQuality: AirQualityResult | null;
   reports: FloodReport[];
   selectedReportId: string | null;
   onSelectReport: (id: string) => void;
@@ -32,6 +35,8 @@ interface FloodMapProps {
   onToggleInaRiskLayer: (next: boolean) => void;
   inaRiskOpacity: number;
   onChangeInaRiskOpacity: (opacity: number) => void;
+  showTrafficLayer: boolean;
+  onToggleTrafficLayer: (next: boolean) => void;
 }
 
 function escapeHtml(text: string): string {
@@ -81,6 +86,7 @@ export default function FloodMap({
   location,
   radiusKm,
   inaRisk,
+  airQuality,
   reports,
   selectedReportId,
   onSelectReport,
@@ -89,10 +95,13 @@ export default function FloodMap({
   onToggleInaRiskLayer,
   inaRiskOpacity,
   onChangeInaRiskOpacity,
+  showTrafficLayer,
+  onToggleTrafficLayer,
 }: FloodMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const basemapLayerRef = useRef<L.TileLayer | null>(null);
+  const trafficLayerRef = useRef<L.TileLayer | null>(null);
   const inaRiskOverlayRef = useRef<L.ImageOverlay | null>(null);
   const mainMarkerRef = useRef<L.Marker | null>(null);
   const radiusCircleRef = useRef<L.Circle | null>(null);
@@ -100,6 +109,7 @@ export default function FloodMap({
 
   const [basemap, setBasemap] = useState<BasemapType>("osm");
   const [overlayStatus, setOverlayStatus] = useState<"idle" | "loading" | "error">("idle");
+  const [trafficStatus, setTrafficStatus] = useState<"idle" | "loading" | "error">("idle");
   const [legendExpanded, setLegendExpanded] = useState(true);
   const [pickPointMode, setPickPointMode] = useState(false);
   const [isLayerPanelOpen, setIsLayerPanelOpen] = useState(() =>
@@ -225,6 +235,11 @@ export default function FloodMap({
 
     map.zoomControl.setPosition("topright");
 
+    // Dedicated pane above basemap (200) and inaRISK overlay (400), below markers (600) & popups (700)
+    const trafficPane = map.createPane("trafficPane");
+    trafficPane.style.zIndex = "420";
+    trafficPane.style.pointerEvents = "none";
+
     const osmLayer = L.tileLayer(
       "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
       {
@@ -267,6 +282,7 @@ export default function FloodMap({
       map.remove();
       mapRef.current = null;
       basemapLayerRef.current = null;
+      trafficLayerRef.current = null;
       inaRiskOverlayRef.current = null;
     };
   }, []);
@@ -324,6 +340,59 @@ export default function FloodMap({
     }
   }, [showInaRiskLayer, inaRiskOpacity]);
 
+  // Toggle TomTom Traffic Flow real-time layer (independent of inaRISK)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (!showTrafficLayer) {
+      if (trafficLayerRef.current) {
+        map.removeLayer(trafficLayerRef.current);
+        trafficLayerRef.current = null;
+      }
+      setTrafficStatus("idle");
+      return;
+    }
+
+    if (trafficLayerRef.current) return;
+
+    let loadedAny = false;
+    let errorCount = 0;
+    setTrafficStatus("loading");
+
+    const trafficLayer = L.tileLayer(
+      "/api/traffic-tile?z={z}&x={x}&y={y}",
+      {
+        pane: "trafficPane",
+        maxZoom: 19,
+        opacity: 0.92,
+        attribution: "Traffic &copy; TomTom",
+      }
+    );
+
+    trafficLayer.on("tileload", () => {
+      loadedAny = true;
+      setTrafficStatus("idle");
+    });
+
+    trafficLayer.on("tileerror", () => {
+      errorCount += 1;
+      if (!loadedAny && errorCount >= 2) {
+        setTrafficStatus("error");
+      }
+    });
+
+    trafficLayer.addTo(map);
+    trafficLayerRef.current = trafficLayer;
+
+    return () => {
+      if (trafficLayerRef.current) {
+        map.removeLayer(trafficLayerRef.current);
+        trafficLayerRef.current = null;
+      }
+    };
+  }, [showTrafficLayer]);
+
   const lastFocusedKeyRef = useRef<string>("");
 
   // Update main location marker, radius circle, and map view
@@ -371,14 +440,33 @@ export default function FloodMap({
     }).addTo(map);
 
     const riskText = inaRisk ? inaRisk.label : "Memuat data...";
+    const airQualityHtml = !airQuality
+      ? `<div style="font-size:11.5px;color:#64748B;margin-bottom:4px;">Kualitas Udara (ISPU): Memuat...</div>`
+      : airQuality.unavailable
+      ? `<div style="font-size:11.5px;color:#64748B;margin-bottom:4px;">Kualitas Udara (ISPU): <span style="color:#475569;">Tidak tersedia</span></div>`
+      : `<div style="display:flex;align-items:center;flex-wrap:wrap;gap:5px;font-size:11.5px;color:#334155;margin-bottom:5px;">
+          <span>ISPU:</span>
+          <span style="display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:9999px;background:${escapeHtml(
+            airQuality.colorHex
+          )};color:${
+          airQuality.category === "Tidak Sehat" ? "#0F172A" : "#FFFFFF"
+        };font-weight:700;font-size:11px;">${airQuality.ispuValue} · ${escapeHtml(
+          airQuality.category
+        )}</span>
+          <span style="font-family:monospace;color:#475569;">PM2.5 ${airQuality.pm25.toFixed(
+            1
+          )} µg/m³</span>
+        </div>`;
+
     const popupHtml = `
-      <div style="min-width:200px;max-width:260px;">
+      <div style="min-width:215px;max-width:270px;">
         <div style="font-weight:700;color:#0F172A;margin-bottom:4px;">${escapeHtml(
           location.shortName
         )}</div>
         <div style="font-size:12px;color:#475569;margin-bottom:4px;">
           Status inaRISK: <strong style="color:#0F172A;">${escapeHtml(riskText)}</strong>
         </div>
+        ${airQualityHtml}
         <div style="font-size:11px;color:#64748B;font-family:monospace;">
           ${location.lat.toFixed(5)}, ${location.lon.toFixed(5)} · Radius ${radiusKm} km
         </div>
@@ -414,7 +502,7 @@ export default function FloodMap({
 
     marker.openPopup();
     mainMarkerRef.current = marker;
-  }, [location, radiusKm, inaRisk]);
+  }, [location, radiusKm, inaRisk, airQuality]);
 
   // Update PetaBencana report markers
   useEffect(() => {
@@ -477,8 +565,8 @@ export default function FloodMap({
         className={`w-full h-full ${pickPointMode ? "[&_.leaflet-grab]:cursor-crosshair" : ""}`}
       />
 
-      {/* Top-left floating control: inaRISK Layer Toggle + Opacity + Basemap + Quick Map Tools */}
-      <div className="absolute top-3 left-3 right-14 sm:right-auto z-[400] flex flex-col items-start gap-2 max-w-sm pointer-events-none">
+      {/* Top-left floating control: inaRISK Layer Toggle + Traffic Toggle + Opacity + Basemap + Quick Map Tools */}
+      <div className="absolute top-3 left-3 right-14 sm:right-auto z-[450] flex flex-col items-start gap-2 max-w-sm pointer-events-none">
         {!isLayerPanelOpen ? (
           <button
             type="button"
@@ -561,6 +649,36 @@ export default function FloodMap({
               </button>
             </div>
           )}
+
+          {/* Independent TomTom Traffic Flow Layer Toggle */}
+          <div className="mt-2.5 pt-2.5 border-t border-slate-100">
+            <label className="flex items-center gap-2 cursor-pointer select-none min-w-0">
+              <input
+                type="checkbox"
+                checked={showTrafficLayer}
+                onChange={(e) => onToggleTrafficLayer(e.target.checked)}
+                className="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 shrink-0"
+              />
+              <span className="text-xs sm:text-sm font-semibold text-slate-800 flex items-center gap-1.5 truncate">
+                <Car className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span className="truncate">Lalu Lintas / Traffic (TomTom)</span>
+              </span>
+            </label>
+            {showTrafficLayer && trafficStatus === "loading" && (
+              <p className="mt-1.5 text-[11px] text-slate-500">
+                Memuat lapisan lalu lintas real-time...
+              </p>
+            )}
+            {showTrafficLayer && trafficStatus === "error" && (
+              <p className="mt-1.5 text-[11px] text-amber-700 flex items-start gap-1 leading-snug">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <span>
+                  Lapisan lalu lintas TomTom belum dapat dimuat (pastikan TOMTOM_API_KEY
+                  sudah dikonfigurasi di server).
+                </span>
+              </p>
+            )}
+          </div>
 
           {/* Basemap Switcher */}
           <div className="mt-2.5 pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2">
@@ -662,6 +780,27 @@ export default function FloodMap({
                 <span className="w-3 h-3 rounded-full bg-sky-600 border-2 border-white shadow-xs shrink-0" />
                 <span>Laporan Banjir PetaBencana</span>
               </div>
+              {showTrafficLayer && (
+                <div className="pt-1.5 mt-1 border-t border-slate-100 space-y-1">
+                  <div className="font-semibold text-slate-800 text-[11px]">
+                    Lalu Lintas (TomTom)
+                  </div>
+                  <div className="flex items-center gap-3 text-[11px]">
+                    <span className="inline-flex items-center gap-1">
+                      <span className="w-3 h-1 rounded-full bg-emerald-500" />
+                      Lancar
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <span className="w-3 h-1 rounded-full bg-amber-400" />
+                      Padat
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <span className="w-3 h-1 rounded-full bg-red-600" />
+                      Macet
+                    </span>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>

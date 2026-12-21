@@ -30,6 +30,15 @@ const aiNewsCache = new Map<
     sources: Array<{ url: string; title: string }>;
   }>
 >();
+const airQualityCache = new Map<
+  string,
+  CacheEntry<{
+    pm2_5: number;
+    pm10: number | null;
+    owmAqi: number | null;
+    updatedAt: string;
+  }>
+>();
 let risikoLayerCooldownUntil = 0;
 
 function getGeminiClient(): GoogleGenAI | null {
@@ -491,6 +500,193 @@ async function startServer() {
       res.json({ ok: true, results });
     } catch {
       res.status(504).json({ ok: false, error: "Timeout saat mencari alamat." });
+    }
+  });
+
+  // Server-side proxy for TomTom Traffic Flow tiles (keeps TOMTOM_API_KEY strictly server-side)
+  app.get("/api/traffic-tile", async (req, res) => {
+    const readInt = (val: unknown): number => {
+      const raw = typeof val === "string" ? val : Array.isArray(val) ? String(val[0] ?? "") : "";
+      if (!/^\d+$/.test(raw)) return Number.NaN;
+      return Number.parseInt(raw, 10);
+    };
+
+    const z = readInt(req.query.z);
+    const x = readInt(req.query.x);
+    const y = readInt(req.query.y);
+
+    if (!Number.isInteger(z) || z < 0 || z > 22) {
+      res.status(400).json({ ok: false, error: "Zoom tile tidak valid." });
+      return;
+    }
+
+    const maxIndex = 2 ** z;
+    if (
+      !Number.isInteger(x) ||
+      !Number.isInteger(y) ||
+      x < 0 ||
+      y < 0 ||
+      x >= maxIndex ||
+      y >= maxIndex
+    ) {
+      res.status(400).json({ ok: false, error: "Koordinat tile tidak valid." });
+      return;
+    }
+
+    const apiKey = process.env.TOMTOM_API_KEY?.trim();
+    if (!apiKey) {
+      res.status(503).json({
+        ok: false,
+        error:
+          "Kunci TOMTOM_API_KEY belum dikonfigurasi di server. Tambahkan di Settings > Secrets atau Vercel Environment Variables.",
+      });
+      return;
+    }
+
+    try {
+      const tileUrl = `https://api.tomtom.com/traffic/map/4/tile/flow/relative0/${z}/${x}/${y}.png?key=${encodeURIComponent(
+        apiKey
+      )}`;
+      const response = await fetch(tileUrl, {
+        signal: AbortSignal.timeout(7000),
+        headers: { Accept: "image/png" },
+      });
+
+      if (!response.ok) {
+        res.status(502).json({
+          ok: false,
+          error: "Gagal mengambil tile lalu lintas dari TomTom.",
+        });
+        return;
+      }
+
+      const contentType = response.headers.get("content-type") ?? "";
+      if (!contentType.startsWith("image/")) {
+        res.status(502).json({
+          ok: false,
+          error: "Respons tile TomTom tidak valid.",
+        });
+        return;
+      }
+
+      const buffer = Buffer.from(await response.arrayBuffer());
+      res.setHeader("Content-Type", "image/png");
+      res.setHeader("Cache-Control", "public, max-age=60, stale-while-revalidate=120");
+      res.status(200).send(buffer);
+    } catch {
+      res.status(504).json({
+        ok: false,
+        error: "Batas waktu permintaan tile TomTom habis.",
+      });
+    }
+  });
+
+  // Server-side proxy for OpenWeatherMap Air Pollution API (keeps OPENWEATHERMAP_API_KEY strictly server-side)
+  app.get("/api/air-quality", async (req, res) => {
+    const lat = Number(req.query.lat);
+    const lon = Number(req.query.lon);
+
+    if (!isValidCoordinate(lat, lon)) {
+      res.status(400).json({ ok: false, error: "Koordinat tidak valid." });
+      return;
+    }
+
+    const apiKey = process.env.OPENWEATHERMAP_API_KEY?.trim();
+    if (!apiKey) {
+      res.status(200).json({
+        ok: false,
+        unavailable: true,
+        error:
+          "Kunci OPENWEATHERMAP_API_KEY belum dikonfigurasi di server. Tambahkan di Settings > Secrets untuk mengaktifkan data kualitas udara (ISPU) live.",
+      });
+      return;
+    }
+
+    const cacheKey = `${lat.toFixed(2)},${lon.toFixed(2)}`;
+    const now = Date.now();
+    const cached = airQualityCache.get(cacheKey);
+    if (cached && cached.expiresAt > now) {
+      res.setHeader("Cache-Control", "public, max-age=300");
+      res.status(200).json({
+        ok: true,
+        ...cached.data,
+        cached: true,
+      });
+      return;
+    }
+
+    try {
+      const targetUrl = new URL("https://api.openweathermap.org/data/2.5/air_pollution");
+      targetUrl.searchParams.set("lat", String(lat));
+      targetUrl.searchParams.set("lon", String(lon));
+      targetUrl.searchParams.set("appid", apiKey);
+
+      const response = await fetch(targetUrl.toString(), {
+        signal: AbortSignal.timeout(7000),
+        headers: { Accept: "application/json" },
+      });
+
+      if (!response.ok) {
+        res.status(200).json({
+          ok: false,
+          unavailable: true,
+          error: "Layanan kualitas udara OpenWeatherMap sedang tidak dapat diakses.",
+        });
+        return;
+      }
+
+      const data = (await response.json()) as {
+        list?: Array<{
+          main?: { aqi?: number };
+          components?: { pm2_5?: number; pm10?: number };
+          dt?: number;
+        }>;
+      };
+
+      const item = data.list?.[0];
+      const pm2_5 = Number(item?.components?.pm2_5);
+      if (!Number.isFinite(pm2_5)) {
+        res.status(200).json({
+          ok: false,
+          unavailable: true,
+          error: "Data PM2.5 belum tersedia untuk titik koordinat ini.",
+        });
+        return;
+      }
+
+      const pm10Val = Number(item?.components?.pm10);
+      const owmAqiVal = Number(item?.main?.aqi);
+      const updatedAt = item?.dt
+        ? new Date(item.dt * 1000).toISOString()
+        : new Date().toISOString();
+
+      const record = {
+        pm2_5,
+        pm10: Number.isFinite(pm10Val) ? pm10Val : null,
+        owmAqi: Number.isFinite(owmAqiVal) ? owmAqiVal : null,
+        updatedAt,
+      };
+
+      if (airQualityCache.size > 500) {
+        airQualityCache.clear();
+      }
+      airQualityCache.set(cacheKey, {
+        data: record,
+        expiresAt: now + 5 * 60 * 1000,
+      });
+
+      res.setHeader("Cache-Control", "public, max-age=300");
+      res.status(200).json({
+        ok: true,
+        ...record,
+        cached: false,
+      });
+    } catch {
+      res.status(200).json({
+        ok: false,
+        unavailable: true,
+        error: "Koneksi ke layanan kualitas udara OpenWeatherMap melebihi batas waktu.",
+      });
     }
   });
 

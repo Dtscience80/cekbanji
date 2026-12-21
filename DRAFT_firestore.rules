@@ -1,0 +1,134 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default deny untuk semua path yang tidak didefinisikan secara eksplisit
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidPhotoUrl(url) {
+      return url is string
+        && url.size() >= 10
+        && url.size() <= 240000
+        && (
+          url.matches('^https://[^\\s]+$')
+          || url.matches('^data:image/(jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$')
+        );
+    }
+
+    function isValidCameraReport(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'referenceId',
+          'locationName',
+          'lat',
+          'lon',
+          'inaRiskLabel',
+          'inaRiskLevel',
+          'ispuValue',
+          'ispuCategory',
+          'pm25',
+          'photoUrl',
+          'capturedAt',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'referenceId',
+          'locationName',
+          'lat',
+          'lon',
+          'inaRiskLabel',
+          'inaRiskLevel',
+          'inaRiskRaw',
+          'ispuValue',
+          'ispuCategory',
+          'pm25',
+          'photoUrl',
+          'note',
+          'capturedAt',
+          'createdAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.referenceId is string
+        && data.referenceId.size() >= 1
+        && data.referenceId.size() <= 64
+        && data.referenceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.locationName is string
+        && data.locationName.size() >= 1
+        && data.locationName.size() <= 240
+        && data.lat is number
+        && data.lat >= -90
+        && data.lat <= 90
+        && data.lon is number
+        && data.lon >= -180
+        && data.lon <= 180
+        && data.inaRiskLabel is string
+        && data.inaRiskLabel.size() >= 1
+        && data.inaRiskLabel.size() <= 120
+        && data.inaRiskLevel in ['safe', 'low', 'medium', 'high', 'unavailable']
+        && (!('inaRiskRaw' in data) || (data.inaRiskRaw is string && data.inaRiskRaw.size() <= 40))
+        && data.ispuValue is number
+        && data.ispuValue >= 0
+        && data.ispuValue <= 1000
+        && data.ispuCategory in [
+          'Baik',
+          'Sedang',
+          'Tidak Sehat',
+          'Sangat Tidak Sehat',
+          'Berbahaya',
+          'Tidak Tersedia'
+        ]
+        && data.pm25 is number
+        && data.pm25 >= 0
+        && data.pm25 <= 5000
+        && isValidPhotoUrl(data.photoUrl)
+        && (!('note' in data) || (data.note is string && data.note.size() <= 400))
+        && data.capturedAt is string
+        && data.capturedAt.size() >= 10
+        && data.capturedAt.size() <= 40
+        && data.createdAt == request.time;
+    }
+
+    match /cameraReports/{reportId} {
+      allow get: if isVerifiedUser()
+        && isValidId(reportId)
+        && resource.data.ownerId == request.auth.uid;
+
+      allow list: if isVerifiedUser()
+        && resource.data.ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(reportId)
+        && isValidCameraReport(request.resource.data);
+
+      // Laporan bersifat append-only: buat atau hapus oleh pemiliknya saja
+      allow update: if false;
+
+      allow delete: if isVerifiedUser()
+        && isValidId(reportId)
+        && resource.data.ownerId == request.auth.uid;
+    }
+  }
+}

@@ -85,3 +85,49 @@ export interface QuickChipPreset {
   lat: number;
   lon: number;
 }
+
+export type IspuCategory =
+  | "Baik"
+  | "Sedang"
+  | "Tidak Sehat"
+  | "Sangat Tidak Sehat"
+  | "Berbahaya"
+  | "Tidak Tersedia";
+
+export interface AirQualityResult {
+  pm25: number;
+  ispuValue: number;
+  category: IspuCategory;
+  colorHex: string;
+  bgClass: string;
+  textClass: string;
+  borderClass: string;
+  badgeClass: string;
+  healthAdvice: string;
+  pm10?: number;
+  owmAqi?: number;
+  updatedAt?: string;
+  cached?: boolean;
+  unavailable?: boolean;
+  errorMessage?: string;
+}
+
+export interface CameraReportRecord {
+  id: string;
+  ownerId: string;
+  referenceId: string;
+  locationName: string;
+  lat: number;
+  lon: number;
+  inaRiskLabel: string;
+  inaRiskLevel: RiskLevel;
+  inaRiskRaw?: string;
+  ispuValue: number;
+  ispuCategory: IspuCategory;
+  pm25: number;
+  photoUrl: string;
+  note?: string;
+  capturedAt: string;
+  createdAt?: string;
+}
+
