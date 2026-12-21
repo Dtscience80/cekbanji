@@ -498,6 +498,22 @@ export default function FloodMap({
     }).addTo(map);
 
     const riskText = inaRisk ? inaRisk.label : "Memuat data...";
+    const inaRiskBadgeStyle =
+      inaRisk?.level === "high"
+        ? { bg: "#DC2626", text: "#FFFFFF" }
+        : inaRisk?.level === "medium"
+        ? { bg: "#FACC15", text: "#0F172A" }
+        : inaRisk?.level === "low" || inaRisk?.level === "safe"
+        ? { bg: "#16A34A", text: "#FFFFFF" }
+        : { bg: "#64748B", text: "#FFFFFF" };
+    const inaRiskHtml = !inaRisk
+      ? `<div style="font-size:11.5px;color:#64748B;margin-bottom:4px;">Status inaRISK: Memuat data...</div>`
+      : `<div style="display:flex;align-items:center;flex-wrap:wrap;gap:5px;font-size:11.5px;color:#334155;margin-bottom:4px;">
+          <span>Status inaRISK:</span>
+          <span style="display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:9999px;background:${inaRiskBadgeStyle.bg};color:${inaRiskBadgeStyle.text};font-weight:700;font-size:11px;">${escapeHtml(
+            riskText
+          )}</span>
+        </div>`;
     const trafficHtml = !trafficFlow
       ? `<div style="font-size:11.5px;color:#64748B;margin-bottom:4px;">Lalu Lintas: Memuat...</div>`
       : trafficFlow.unavailable
@@ -539,9 +555,7 @@ export default function FloodMap({
         <div style="font-weight:700;color:#0F172A;margin-bottom:4px;">${escapeHtml(
           location.shortName
         )}</div>
-        <div style="font-size:12px;color:#475569;margin-bottom:4px;">
-          Status inaRISK: <strong style="color:#0F172A;">${escapeHtml(riskText)}</strong>
-        </div>
+        ${inaRiskHtml}
         ${trafficHtml}
         ${airQualityHtml}
         <div style="font-size:11px;color:#64748B;font-family:monospace;">
