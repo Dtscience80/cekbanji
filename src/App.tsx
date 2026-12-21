@@ -5,12 +5,10 @@ import {
   ChevronRight,
   ChevronUp,
   Copy,
-  KeyRound,
   LogOut,
   PhoneCall,
 } from "lucide-react";
 import AiNewsCard from "./components/AiNewsCard";
-import ChangePasswordModal from "./components/ChangePasswordModal";
 import FloodMap from "./components/FloodMap";
 import HelpChatbot from "./components/HelpChatbot";
 import LoginPage from "./components/LoginPage";
@@ -76,12 +74,11 @@ export default function App() {
   const [authStatus, setAuthStatus] = useState<"loading" | "login" | "setup" | "authenticated">("loading");
   const [authMode, setAuthMode] = useState<"env" | "claimed" | "setup">("env");
   const [currentUsername, setCurrentUsername] = useState<string | null>(null);
-  const [showChangePassword, setShowChangePassword] = useState(false);
 
   const [currentLocation, setCurrentLocation] =
     useState<SearchLocation>(DEFAULT_LOCATION);
   const [history, setHistory] = useState<SearchLocation[]>(loadHistory);
-  const [isDemoMode, setIsDemoMode] = useState(false);
+  const isDemoMode = false;
 
   const [radiusKm, setRadiusKm] = useState<RadiusKm>(5);
   const [isLoadingData, setIsLoadingData] = useState(true);
@@ -949,41 +946,6 @@ export default function App() {
             <span>Darurat 117/112</span>
           </button>
 
-          {/* Toggle Mode Demo */}
-          <div className="flex items-center gap-2 shrink-0">
-            <span className="hidden sm:inline text-xs font-medium text-slate-600 whitespace-nowrap">
-              Mode Demo
-            </span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={isDemoMode}
-              aria-label="Aktifkan Mode Demo Simulasi"
-              onClick={() => setIsDemoMode((v) => !v)}
-              className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600 ${
-                isDemoMode ? "bg-amber-500" : "bg-slate-300"
-              }`}
-            >
-              <span
-                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
-                  isDemoMode ? "translate-x-6" : "translate-x-1"
-                }`}
-              />
-            </button>
-          </div>
-
-          {/* Change Password */}
-          <button
-            type="button"
-            onClick={() => setShowChangePassword(true)}
-            title="Ganti password"
-            aria-label="Ganti password akun"
-            className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <KeyRound className="w-3.5 h-3.5 text-slate-600" />
-            <span className="hidden md:inline">Password</span>
-          </button>
-
           {/* Logout */}
           <button
             type="button"
@@ -1206,13 +1168,6 @@ export default function App() {
           isDemoMode,
         }}
       />
-      {showChangePassword && (
-        <ChangePasswordModal
-          username={currentUsername}
-          authMode={authMode}
-          onClose={() => setShowChangePassword(false)}
-        />
-      )}
     </div>
   );
 }
