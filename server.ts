@@ -1610,7 +1610,7 @@ ${contextLines.length > 0 ? contextLines.join("\n") : "Belum ada konteks tambaha
 
 Aturan menjawab:
 - Jawab dalam Bahasa Indonesia yang ramah, jelas, akurat, dan ringkas layaknya customer service profesional.
-- Gunakan teks biasa (plain text). JANGAN gunakan tanda bintang (*, **, ***), pagar (#), backtick, atau format Markdown lainnya. Jika perlu membuat poin daftar, gunakan penomoran (1., 2., ...) atau tanda hubung (-).
+- Gunakan format Markdown standar yang rapi tanpa spasi tepat di dalam tanda bintang (contoh: **tebal**, *miring*, ***tebal miring***). Jangan gunakan tanda bintang yang tidak perlu.
 - Anda juga boleh menjawab pertanyaan umum di luar aplikasi (seperti keselamatan transportasi saat banjir/macet, kualitas udara, drainase, cuaca, atau topik pengetahuan umum lainnya) secara informatif.
 - Jangan mengarang angka atau status lapangan yang tidak ada di konteks.`;
 
@@ -1653,23 +1653,14 @@ Aturan menjawab:
           )
       );
 
-      const rawReply = interaction.output_text?.trim();
-      if (!rawReply) {
+      const reply = interaction.output_text?.trim();
+      if (!reply) {
         res.status(500).json({
           ok: false,
           error: "Asisten tidak mengembalikan jawaban. Silakan coba ulangi pertanyaan.",
         });
         return;
       }
-
-      const reply = rawReply
-        .replace(/\r\n/g, "\n")
-        .replace(/^[ \t]*\*{1,3}[ \t]+/gm, "- ")
-        .replace(/^[ \t]*#{1,6}[ \t]+/gm, "")
-        .replace(/\*{1,3}/g, "")
-        .replace(/`+/g, "")
-        .replace(/\n{3,}/g, "\n\n")
-        .trim();
 
       res.json({ ok: true, reply, modelUsed });
     } catch (err) {

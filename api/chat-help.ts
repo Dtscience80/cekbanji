@@ -139,7 +139,7 @@ ${contextLines.length > 0 ? contextLines.join("\n") : "Belum ada konteks tambaha
 
 Aturan menjawab:
 - Jawab dalam Bahasa Indonesia yang ramah, jelas, akurat, dan ringkas layaknya customer service profesional.
-- Gunakan teks biasa (plain text). JANGAN gunakan tanda bintang (*, **, ***), pagar (#), backtick, atau format Markdown lainnya. Jika perlu membuat poin daftar, gunakan penomoran (1., 2., ...) atau tanda hubung (-).
+- Gunakan format Markdown standar yang rapi tanpa spasi tepat di dalam tanda bintang (contoh: **tebal**, *miring*, ***tebal miring***). Jangan gunakan tanda bintang yang tidak perlu.
 - Anda juga boleh menjawab pertanyaan umum di luar aplikasi secara informatif.`;
 
   const turnSteps: Array<
@@ -206,16 +206,7 @@ Aturan menjawab:
       throw lastError ?? new Error("Semua model Gemini mengalami error.");
     }
 
-    const cleanReply = reply
-      .replace(/\r\n/g, "\n")
-      .replace(/^[ \t]*\*{1,3}[ \t]+/gm, "- ")
-      .replace(/^[ \t]*#{1,6}[ \t]+/gm, "")
-      .replace(/\*{1,3}/g, "")
-      .replace(/`+/g, "")
-      .replace(/\n{3,}/g, "\n\n")
-      .trim();
-
-    res.status(200).json({ ok: true, reply: cleanReply, modelUsed });
+    res.status(200).json({ ok: true, reply, modelUsed });
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Terjadi kesalahan pada layanan AI.";
