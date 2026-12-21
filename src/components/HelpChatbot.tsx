@@ -36,6 +36,17 @@ const INITIAL_MESSAGE: ChatMessage = {
   text: "Halo! Saya Asisten CekBanjir ID. Anda bisa menanyakan kondisi banjir & inaRISK, lalu lintas (Traffic TomTom), kualitas udara (ISPU KLH), fitur peta, atau informasi umum lainnya.",
 };
 
+function stripChatMarkdown(text: string): string {
+  return text
+    .replace(/\r\n/g, "\n")
+    .replace(/^[ \t]*\*{1,3}[ \t]+/gm, "- ")
+    .replace(/^[ \t]*#{1,6}[ \t]+/gm, "")
+    .replace(/\*{1,3}/g, "")
+    .replace(/`+/g, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 export default function HelpChatbot({ context }: HelpChatbotProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([INITIAL_MESSAGE]);
@@ -101,7 +112,7 @@ export default function HelpChatbot({ context }: HelpChatbotProps) {
         {
           id: `a-${Date.now()}`,
           role: "assistant",
-          text: json.reply!,
+          text: stripChatMarkdown(json.reply!),
         },
       ]);
     } catch {
@@ -179,7 +190,7 @@ export default function HelpChatbot({ context }: HelpChatbotProps) {
                       : "bg-white border border-slate-200 text-slate-800"
                   }`}
                 >
-                  {msg.text}
+                  {msg.role === "assistant" ? stripChatMarkdown(msg.text) : msg.text}
                 </div>
               </div>
             ))}

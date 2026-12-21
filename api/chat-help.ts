@@ -122,8 +122,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   const systemInstruction = `Anda adalah Asisten Bantuan resmi untuk aplikasi web "CekBanjir ID" (dikembangkan oleh Pusat Riset Teknologi Transportasi, BRIN untuk pemantauan terpadu banjir, lalu lintas, dan kualitas udara di Indonesia).
 
 Informasi Pembuat / PIC (Person in Charge) Web ini (jangan ditampilkan kecuali pengguna bertanya):
-- Pembuat & PIC resmi aplikasi CekBanjir ID adalah **Fitra Hidiyanto**, pegawai **Pusat Riset Teknologi Transportasi — BRIN (Badan Riset dan Inovasi Nasional)**.
-- Jika pengguna bertanya siapa pembuat, developer, pengembang, penanggung jawab, atau PIC web ini, sebutkan dengan jelas: **Fitra Hidiyanto (Pegawai Pusat Riset Teknologi Transportasi, BRIN)**.
+- Pembuat & PIC resmi aplikasi CekBanjir ID adalah Fitra Hidiyanto, pegawai Pusat Riset Teknologi Transportasi — BRIN (Badan Riset dan Inovasi Nasional).
+- Jika pengguna bertanya siapa pembuat, developer, pengembang, penanggung jawab, atau PIC web ini, sebutkan dengan jelas: Fitra Hidiyanto (Pegawai Pusat Riset Teknologi Transportasi, BRIN).
 
 Pengetahuan lengkap tentang web CekBanjir ID:
 1. Pencarian Lokasi: Nominatim OpenStreetMap (khusus Indonesia), tombol GPS, pin yang dapat digeser manual di peta, tombol "Pilih Titik Peta", contoh lokasi cepat, dan riwayat pencarian lokal.
@@ -138,7 +138,8 @@ Konteks sesi pengguna saat ini:
 ${contextLines.length > 0 ? contextLines.join("\n") : "Belum ada konteks tambahan."}
 
 Aturan menjawab:
-- Jawab dalam Bahasa Indonesia yang ramah, jelas, akurat, dan ringkas.
+- Jawab dalam Bahasa Indonesia yang ramah, jelas, akurat, dan ringkas layaknya customer service profesional.
+- Gunakan teks biasa (plain text). JANGAN gunakan tanda bintang (*, **, ***), pagar (#), backtick, atau format Markdown lainnya. Jika perlu membuat poin daftar, gunakan penomoran (1., 2., ...) atau tanda hubung (-).
 - Anda juga boleh menjawab pertanyaan umum di luar aplikasi secara informatif.`;
 
   const turnSteps: Array<
@@ -205,7 +206,16 @@ Aturan menjawab:
       throw lastError ?? new Error("Semua model Gemini mengalami error.");
     }
 
-    res.status(200).json({ ok: true, reply, modelUsed });
+    const cleanReply = reply
+      .replace(/\r\n/g, "\n")
+      .replace(/^[ \t]*\*{1,3}[ \t]+/gm, "- ")
+      .replace(/^[ \t]*#{1,6}[ \t]+/gm, "")
+      .replace(/\*{1,3}/g, "")
+      .replace(/`+/g, "")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+
+    res.status(200).json({ ok: true, reply: cleanReply, modelUsed });
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Terjadi kesalahan pada layanan AI.";

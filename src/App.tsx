@@ -97,7 +97,7 @@ export default function App() {
   const [selectedReportId, setSelectedReportId] = useState<string | null>(null);
   const [showInaRiskLayer, setShowInaRiskLayer] = useState(true);
   const [inaRiskOpacity, setInaRiskOpacity] = useState(0.35);
-  const [showTrafficLayer, setShowTrafficLayer] = useState(false);
+  const [showTrafficLayer, setShowTrafficLayer] = useState(true);
 
   const [isGpsLoading, setIsGpsLoading] = useState(false);
   const [gpsError, setGpsError] = useState<string | null>(null);
